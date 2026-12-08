@@ -1,6 +1,8 @@
 package com.example.data.prefs
 
 import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -8,57 +10,34 @@ import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
-private val Context.dataStore by preferencesDataStore(name = "circlebook_prefs")
+private val Context.themeDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "ufera_theme_prefs"
+)
 
 class ThemePreferences(private val context: Context) {
-    private val darkModeKey = booleanPreferencesKey("dark_mode")
 
-    val isDarkMode: Flow<Boolean> = context.dataStore.data.map { prefs ->
-        prefs[darkModeKey] ?: false
+    companion object {
+        private val KEY_DARK_MODE = booleanPreferencesKey("theme_dark_mode")
+        private val KEY_THEME_NAME = stringPreferencesKey("theme_name")
+    }
+
+    val isDarkModeFlow: Flow<Boolean> = context.themeDataStore.data.map { prefs ->
+        prefs[KEY_DARK_MODE] ?: false
+    }
+
+    val themeNameFlow: Flow<String> = context.themeDataStore.data.map { prefs ->
+        prefs[KEY_THEME_NAME] ?: "default"
     }
 
     suspend fun setDarkMode(enabled: Boolean) {
-        context.dataStore.edit { prefs ->
-            prefs[darkModeKey] = enabled
-        }
-    }
-}
-
-data class RememberedAccountHint(
-    val displayName: String = "",
-    val email: String = "",
-    val photoUrl: String = ""
-) {
-    val hasAccount: Boolean get() = email.isNotBlank() || displayName.isNotBlank()
-}
-
-class AuthPreferences(private val context: Context) {
-    private val lastNameKey = stringPreferencesKey("last_google_name")
-    private val lastEmailKey = stringPreferencesKey("last_google_email")
-    private val lastPhotoKey = stringPreferencesKey("last_google_photo")
-
-    val rememberedAccount: Flow<RememberedAccountHint> =
-        context.dataStore.data.map { prefs ->
-            RememberedAccountHint(
-                displayName = prefs[lastNameKey].orEmpty(),
-                email = prefs[lastEmailKey].orEmpty(),
-                photoUrl = prefs[lastPhotoKey].orEmpty()
-            )
-        }
-
-    suspend fun saveSignedInAccount(displayName: String, email: String, photoUrl: String) {
-        context.dataStore.edit { prefs ->
-            prefs[lastNameKey] = displayName.trim().take(80)
-            prefs[lastEmailKey] = email.trim().take(160)
-            prefs[lastPhotoKey] = photoUrl.trim().take(1024)
+        context.themeDataStore.edit { prefs ->
+            prefs[KEY_DARK_MODE] = enabled
         }
     }
 
-    suspend fun clearRememberedAccount() {
-        context.dataStore.edit { prefs ->
-            prefs.remove(lastNameKey)
-            prefs.remove(lastEmailKey)
-            prefs.remove(lastPhotoKey)
+    suspend fun setThemeName(name: String) {
+        context.themeDataStore.edit { prefs ->
+            prefs[KEY_THEME_NAME] = name
         }
     }
 }
