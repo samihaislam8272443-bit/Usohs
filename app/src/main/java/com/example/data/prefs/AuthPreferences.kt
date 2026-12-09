@@ -16,8 +16,12 @@ private val Context.authDataStore: DataStore<Preferences> by preferencesDataStor
 data class RememberedAccountHint(
     val displayName: String = "",
     val email: String = "",
-    val photoUrl: String = ""
-)
+    val photoUrl: String = "",
+    val uid: String = ""
+) {
+    val hasAccount: Boolean
+        get() = email.isNotBlank() || displayName.isNotBlank() || uid.isNotBlank()
+}
 
 class AuthPreferences(private val context: Context) {
 
@@ -40,9 +44,13 @@ class AuthPreferences(private val context: Context) {
         RememberedAccountHint(
             displayName = prefs[KEY_DISPLAY_NAME] ?: "",
             email = prefs[KEY_USER_EMAIL] ?: "",
-            photoUrl = prefs[KEY_PHOTO_URL] ?: ""
+            photoUrl = prefs[KEY_PHOTO_URL] ?: "",
+            uid = prefs[KEY_USER_ID] ?: ""
         )
     }
+
+    val rememberedAccount: Flow<RememberedAccountHint>
+        get() = rememberedAccountFlow
 
     suspend fun saveSession(
         userId: String,
@@ -56,6 +64,24 @@ class AuthPreferences(private val context: Context) {
             prefs[KEY_DISPLAY_NAME] = displayName
             prefs[KEY_PHOTO_URL] = photoUrl
         }
+    }
+
+    suspend fun saveSignedInAccount(
+        userId: String = "",
+        email: String = "",
+        displayName: String = "",
+        photoUrl: String = ""
+    ) {
+        saveSession(
+            userId = userId,
+            email = email,
+            displayName = displayName,
+            photoUrl = photoUrl
+        )
+    }
+
+    suspend fun clearRememberedAccount() {
+        clearSession()
     }
 
     suspend fun clearSession() {
