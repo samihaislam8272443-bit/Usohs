@@ -25,6 +25,9 @@ class ThemePreferences(private val context: Context) {
         prefs[KEY_DARK_MODE] ?: false
     }
 
+    val isDarkMode: Flow<Boolean>
+        get() = isDarkModeFlow
+
     val themeNameFlow: Flow<String> = context.themeDataStore.data.map { prefs ->
         prefs[KEY_THEME_NAME] ?: "default"
     }
