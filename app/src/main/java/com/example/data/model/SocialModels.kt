@@ -75,7 +75,13 @@ enum class NotificationType {
 data class PrivateUser(
     @DocumentId val id: String = "",
     val userId: String = "",
+    val uid: String = "",
+    val phoneNumber: String = "",
     val email: String = "",
+    val name: String = "",
+    val nameLowercase: String = "",
+    val username: String = "",
+    val bio: String = "",
     val darkTheme: Boolean = false,
     val notificationsEnabled: Boolean = true,
     @ServerTimestamp val createdAt: Timestamp? = null,
@@ -88,6 +94,7 @@ data class PublicProfile(
     @DocumentId val id: String = "",
     val userId: String = "",
     val displayName: String = "",
+    val username: String = "",
     val bio: String = "",
     val avatarRef: String = "",
     val coverRef: String = "",
@@ -98,7 +105,16 @@ data class PublicProfile(
     val discoverable: Boolean = true,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
-)
+) {
+    fun effectiveUsername(): String {
+        val explicit = username.trim().removePrefix("@").lowercase()
+        if (explicit.isNotBlank()) return explicit
+        val slug = displayName.trim().lowercase()
+            .replace(Regex("[^a-z0-9]+"), ".")
+            .trim('.')
+        return slug.ifBlank { userId.take(12).lowercase() }
+    }
+}
 
 @Keep
 @IgnoreExtraProperties
@@ -238,6 +254,27 @@ data class MarketplaceListing(
     fun parsedStatus(): ListingStatus = ListingStatus.fromRaw(status)
 }
 
+enum class ChatMessageType {
+    TEXT, IMAGE, REACTION;
+
+    companion object {
+        fun fromRaw(raw: String?): ChatMessageType =
+            entries.firstOrNull { it.name == raw } ?: TEXT
+    }
+}
+
+enum class MessageDeliveryStatus(val label: String) {
+    SENDING("Sending"),
+    SENT("Sent"),
+    DELIVERED("Delivered"),
+    READ("Seen");
+
+    companion object {
+        fun fromRaw(raw: String?): MessageDeliveryStatus =
+            entries.firstOrNull { it.name == raw } ?: SENT
+    }
+}
+
 @Keep
 @IgnoreExtraProperties
 data class Conversation(
@@ -250,10 +287,26 @@ data class Conversation(
     val userBName: String = "",
     val userBAvatarRef: String = "",
     val lastMessageText: String = "",
+    val lastMessageType: String = ChatMessageType.TEXT.name,
     val lastSenderId: String = "",
+    val unreadCountA: Long = 0L,
+    val unreadCountB: Long = 0L,
+    val typingUserIds: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
-)
+) {
+    fun unreadCountFor(uid: String): Int = when (uid) {
+        userAId -> unreadCountA.toInt().coerceAtLeast(0)
+        userBId -> unreadCountB.toInt().coerceAtLeast(0)
+        else -> 0
+    }
+
+    fun otherUserId(uid: String): String = if (userAId == uid) userBId else userAId
+    fun otherUserName(uid: String): String = if (userAId == uid) userBName else userAName
+    fun otherUserAvatar(uid: String): String = if (userAId == uid) userBAvatarRef else userAAvatarRef
+    fun isOtherTyping(uid: String): Boolean = typingUserIds.any { it != uid }
+    fun parsedLastMessageType(): ChatMessageType = ChatMessageType.fromRaw(lastMessageType)
+}
 
 @Keep
 @IgnoreExtraProperties
@@ -263,9 +316,16 @@ data class ChatMessage(
     val senderId: String = "",
     val senderName: String = "",
     val text: String = "",
+    val mediaRef: String? = null,
+    val attachmentName: String? = null,
+    val messageType: String = ChatMessageType.TEXT.name,
+    val status: String = MessageDeliveryStatus.SENT.name,
     val participantIds: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null
-)
+) {
+    fun parsedMessageType(): ChatMessageType = ChatMessageType.fromRaw(messageType)
+    fun parsedStatus(): MessageDeliveryStatus = MessageDeliveryStatus.fromRaw(status)
+}
 
 @Keep
 @IgnoreExtraProperties

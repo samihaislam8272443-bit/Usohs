@@ -3,12 +3,14 @@ package com.example.data.remote
 import android.content.Context
 import com.example.R
 import com.example.data.model.ChatMessage
+import com.example.data.model.ChatMessageType
 import com.example.data.model.Conversation
 import com.example.data.model.Friendship
 import com.example.data.model.FriendshipStatus
 import com.example.data.model.GroupMember
 import com.example.data.model.ListingStatus
 import com.example.data.model.MarketplaceListing
+import com.example.data.model.MessageDeliveryStatus
 import com.example.data.model.NotificationItem
 import com.example.data.model.NotificationType
 import com.example.data.model.Post
@@ -70,51 +72,218 @@ class SocialRepository(
     }
 
     // --- User Bootstrap & Profile ---
-    suspend fun ensureUserProfileExists(user: FirebaseUser): Result<Unit> {
+    suspend fun syncUserSessionAndNeedsProfileSetup(user: FirebaseUser): Result<Boolean> {
         val uid = user.uid
         return try {
+            val phone = (user.phoneNumber ?: "").trim().take(32)
+            val email = (user.email ?: "").trim().take(160)
+            val providerName = (user.displayName ?: "").trim().take(80)
+
             val privateRef = db.collection("users").document(uid)
             val privateSnap = privateRef.get().await()
+            val publicRef = db.collection("public_profiles").document(uid)
+            val publicSnap = publicRef.get().await()
+
             if (!privateSnap.exists()) {
+                val initialName = if (phone.isBlank() && providerName.isNotBlank()) providerName else ""
+                val initialLower = initialName.lowercase()
+                val initialUsername = if (initialName.isNotBlank()) {
+                    (user.email?.substringBefore("@") ?: initialName)
+                        .trim()
+                        .lowercase()
+                        .replace(Regex("[^a-z0-9._]"), ".")
+                        .trim('.')
+                        .take(40)
+                        .ifBlank { uid.take(12).lowercase() }
+                } else {
+                    ""
+                }
+                val initialBio = if (initialName.isNotBlank()) "Sharing moments on UFERA" else ""
+
                 val payload = mapOf(
                     "userId" to uid,
-                    "email" to (user.email ?: "").take(160),
+                    "uid" to uid,
+                    "phoneNumber" to phone,
+                    "email" to email,
+                    "name" to initialName,
+                    "nameLowercase" to initialLower,
+                    "username" to initialUsername,
+                    "bio" to initialBio,
                     "darkTheme" to false,
                     "notificationsEnabled" to true,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
                 privateRef.set(payload).await()
+
+                if (initialName.isNotBlank() && !publicSnap.exists()) {
+                    createDefaultPublicProfile(
+                        uid = uid,
+                        displayName = initialName,
+                        username = initialUsername,
+                        bio = initialBio,
+                        avatarRef = (user.photoUrl?.toString() ?: "").take(65536)
+                    )
+                }
+                return Result.success(initialName.isBlank())
+            }
+
+            // Existing users/{uid} document: ensure uid and phoneNumber are saved
+            val updates = mutableMapOf<String, Any>(
+                "uid" to uid,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (phone.isNotBlank() && privateSnap.getString("phoneNumber").orEmpty() != phone) {
+                updates["phoneNumber"] = phone
+            }
+            if (email.isNotBlank() && privateSnap.getString("email").orEmpty().isBlank()) {
+                updates["email"] = email
+            }
+
+            var storedName = privateSnap.getString("name").orEmpty().trim()
+            val storedUsername = privateSnap.getString("username").orEmpty().trim()
+            val storedBio = privateSnap.getString("bio").orEmpty().trim()
+
+            // Preserve compatibility if an older non-phone profile already had displayName in public_profiles
+            if (storedName.isBlank() && phone.isBlank() && publicSnap.exists()) {
+                val legacyName = publicSnap.getString("displayName").orEmpty().trim().take(80)
+                if (legacyName.isNotBlank()) {
+                    storedName = legacyName
+                    updates["name"] = legacyName
+                    updates["nameLowercase"] = legacyName.lowercase()
+                }
+            }
+
+            privateRef.update(updates).await()
+
+            if (storedName.isNotBlank() && !publicSnap.exists()) {
+                val fallbackUsername = storedUsername.ifBlank {
+                    storedName.lowercase().replace(Regex("[^a-z0-9]+"), ".").trim('.').take(40)
+                        .ifBlank { uid.take(12).lowercase() }
+                }
+                createDefaultPublicProfile(
+                    uid = uid,
+                    displayName = storedName,
+                    username = fallbackUsername,
+                    bio = storedBio.ifBlank { "Sharing moments on UFERA" },
+                    avatarRef = (user.photoUrl?.toString() ?: "").take(65536)
+                )
+            }
+
+            Result.success(storedName.isBlank())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "users/$uid")
+            Result.failure(e)
+        }
+    }
+
+    private suspend fun createDefaultPublicProfile(
+        uid: String,
+        displayName: String,
+        username: String,
+        bio: String,
+        avatarRef: String
+    ) {
+        val payload = mapOf(
+            "userId" to uid,
+            "displayName" to displayName.take(80),
+            "username" to username.take(40),
+            "bio" to bio.take(300),
+            "avatarRef" to avatarRef.take(65536),
+            "coverRef" to "drawable:img_default_cover",
+            "workplace" to "",
+            "city" to "",
+            "relationship" to "",
+            "friendsCount" to 0L,
+            "discoverable" to true,
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        db.collection("public_profiles").document(uid).set(payload).await()
+    }
+
+    suspend fun completeProfileSetup(
+        name: String,
+        username: String,
+        bio: String
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("User must be signed in"))
+        return try {
+            val user = auth.currentUser
+            val cleanName = name.trim().take(80)
+            require(cleanName.isNotEmpty()) { "Name cannot be empty" }
+            val cleanNameLower = cleanName.lowercase().take(80)
+            val cleanUsername = username.trim().removePrefix("@").lowercase()
+                .replace(Regex("[^a-z0-9._]"), "")
+                .take(40)
+                .ifBlank {
+                    cleanNameLower.replace(Regex("[^a-z0-9]+"), ".").trim('.').take(40)
+                        .ifBlank { uid.take(12).lowercase() }
+                }
+            val cleanBio = bio.trim().take(300)
+            val phone = (user?.phoneNumber ?: "").trim().take(32)
+            val email = (user?.email ?: "").trim().take(160)
+
+            val privateRef = db.collection("users").document(uid)
+            val privateSnap = privateRef.get().await()
+            if (privateSnap.exists()) {
+                val updates = mutableMapOf<String, Any>(
+                    "uid" to uid,
+                    "name" to cleanName,
+                    "nameLowercase" to cleanNameLower,
+                    "username" to cleanUsername,
+                    "bio" to cleanBio,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (phone.isNotBlank()) updates["phoneNumber"] = phone
+                privateRef.update(updates).await()
+            } else {
+                privateRef.set(
+                    mapOf(
+                        "userId" to uid,
+                        "uid" to uid,
+                        "phoneNumber" to phone,
+                        "email" to email,
+                        "name" to cleanName,
+                        "nameLowercase" to cleanNameLower,
+                        "username" to cleanUsername,
+                        "bio" to cleanBio,
+                        "darkTheme" to false,
+                        "notificationsEnabled" to true,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
             }
 
             val publicRef = db.collection("public_profiles").document(uid)
             val publicSnap = publicRef.get().await()
-            if (!publicSnap.exists()) {
-                val displayName = (user.displayName ?: user.email?.substringBefore("@") ?: "CircleBook User")
-                    .trim()
-                    .take(80)
-                    .ifBlank { "CircleBook User" }
-                val payload = mapOf(
-                    "userId" to uid,
-                    "displayName" to displayName,
-                    "bio" to "Sharing moments on CircleBook",
-                    "avatarRef" to (user.photoUrl?.toString() ?: "").take(65536),
-                    "coverRef" to "drawable:img_default_cover",
-                    "workplace" to "",
-                    "city" to "",
-                    "relationship" to "",
-                    "friendsCount" to 0L,
-                    "discoverable" to true,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
+            if (publicSnap.exists()) {
+                publicRef.update(
+                    mapOf(
+                        "displayName" to cleanName,
+                        "username" to cleanUsername,
+                        "bio" to cleanBio,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                createDefaultPublicProfile(
+                    uid = uid,
+                    displayName = cleanName,
+                    username = cleanUsername,
+                    bio = cleanBio,
+                    avatarRef = (user?.photoUrl?.toString() ?: "").take(65536)
                 )
-                publicRef.set(payload).await()
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.WRITE, "public_profiles/$uid")
+            handleFirestoreError(e, OperationType.WRITE, "users/$uid")
             Result.failure(e)
         }
     }
@@ -153,23 +322,32 @@ class SocialRepository(
         city: String,
         relationship: String,
         avatarRef: String?,
-        coverRef: String?
+        coverRef: String?,
+        username: String = ""
     ): Result<Unit> {
         var path = "public_profiles"
         return try {
             val uid = requireUserId()
             val cleanName = displayName.trim().take(80)
             require(cleanName.isNotEmpty()) { "Display name cannot be empty" }
+            val cleanBio = bio.trim().take(300)
+            val cleanUsername = username.trim().removePrefix("@").lowercase()
+                .replace(Regex("[^a-z0-9._]"), "")
+                .take(40)
+
             val ref = db.collection("public_profiles").document(uid)
             path = ref.path
             val updates = mutableMapOf<String, Any>(
                 "displayName" to cleanName,
-                "bio" to bio.trim().take(300),
+                "bio" to cleanBio,
                 "workplace" to workplace.trim().take(100),
                 "city" to city.trim().take(100),
                 "relationship" to relationship.trim().take(60),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
+            if (cleanUsername.isNotBlank()) {
+                updates["username"] = cleanUsername
+            }
             if (!avatarRef.isNullOrBlank()) {
                 updates["avatarRef"] = avatarRef.take(65536)
             }
@@ -177,6 +355,20 @@ class SocialRepository(
                 updates["coverRef"] = coverRef.take(65536)
             }
             ref.update(updates).await()
+
+            val privateRef = db.collection("users").document(uid)
+            if (privateRef.get().await().exists()) {
+                val userUpdates = mutableMapOf<String, Any>(
+                    "name" to cleanName,
+                    "nameLowercase" to cleanName.lowercase().take(80),
+                    "bio" to cleanBio,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (cleanUsername.isNotBlank()) {
+                    userUpdates["username"] = cleanUsername
+                }
+                privateRef.update(userUpdates).await()
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -966,6 +1158,9 @@ class SocialRepository(
                 val sorted = listOf(myProfile, otherProfile).sortedBy { it.userId }
                 val a = sorted[0]
                 val b = sorted[1]
+                val hasInitial = initialMessage.isNotBlank()
+                val unreadA = if (hasInitial && a.userId != uid) 1L else 0L
+                val unreadB = if (hasInitial && b.userId != uid) 1L else 0L
                 convoRef.set(
                     mapOf(
                         "participantIds" to listOf(a.userId, b.userId),
@@ -976,18 +1171,24 @@ class SocialRepository(
                         "userBName" to b.displayName.ifBlank { "User" }.take(80),
                         "userBAvatarRef" to b.avatarRef.take(65536),
                         "lastMessageText" to initialMessage.trim().take(500),
+                        "lastMessageType" to ChatMessageType.TEXT.name,
                         "lastSenderId" to uid,
+                        "unreadCountA" to unreadA,
+                        "unreadCountB" to unreadB,
+                        "typingUserIds" to emptyList<String>(),
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
-                if (initialMessage.isNotBlank()) {
+                if (hasInitial) {
                     convoRef.collection("messages").document().set(
                         mapOf(
                             "conversationId" to convoId,
                             "senderId" to uid,
                             "senderName" to myProfile.displayName.ifBlank { "User" }.take(80),
                             "text" to initialMessage.trim().take(1000),
+                            "messageType" to ChatMessageType.TEXT.name,
+                            "status" to MessageDeliveryStatus.SENT.name,
                             "participantIds" to listOf(a.userId, b.userId),
                             "createdAt" to FieldValue.serverTimestamp()
                         )
@@ -1006,38 +1207,63 @@ class SocialRepository(
     suspend fun sendMessage(
         conversation: Conversation,
         text: String,
-        myProfile: PublicProfile
+        myProfile: PublicProfile,
+        mediaRef: String? = null,
+        attachmentName: String? = null,
+        messageType: ChatMessageType = ChatMessageType.TEXT
     ): Result<Unit> {
         val path = "conversations/${conversation.id}/messages"
         return try {
             val uid = requireUserId()
             val cleanText = text.trim().take(1000)
-            require(cleanText.isNotEmpty()) { "Message cannot be empty" }
+            val cleanMedia = mediaRef?.takeIf { it.isNotBlank() }?.take(65536)
+            val cleanAttachment = attachmentName?.trim()?.takeIf { it.isNotBlank() }?.take(120)
+            require(cleanText.isNotEmpty() || cleanMedia != null) { "Message cannot be empty" }
+
+            val resolvedType = when {
+                cleanMedia != null && messageType == ChatMessageType.TEXT -> ChatMessageType.IMAGE
+                else -> messageType
+            }
+
             val convoRef = db.collection("conversations").document(conversation.id)
-            convoRef.collection("messages").document().set(
-                mapOf(
-                    "conversationId" to conversation.id,
-                    "senderId" to uid,
-                    "senderName" to myProfile.displayName.ifBlank { "User" }.take(80),
-                    "text" to cleanText,
-                    "participantIds" to conversation.participantIds,
-                    "createdAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
-            convoRef.update(
-                mapOf(
-                    "lastMessageText" to cleanText.take(500),
-                    "lastSenderId" to uid,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            val messagePayload = mapOf(
+                "conversationId" to conversation.id,
+                "senderId" to uid,
+                "senderName" to myProfile.displayName.ifBlank { "User" }.take(80),
+                "text" to cleanText,
+                "mediaRef" to cleanMedia,
+                "attachmentName" to cleanAttachment,
+                "messageType" to resolvedType.name,
+                "status" to MessageDeliveryStatus.SENT.name,
+                "participantIds" to conversation.participantIds,
+                "createdAt" to FieldValue.serverTimestamp()
+            ).filterValues { it != null } as Map<String, Any>
+            convoRef.collection("messages").document().set(messagePayload).await()
+
+            val preview = cleanText.ifBlank { "📷 Sent a photo" }.take(500)
+            val convoUpdates = mutableMapOf<String, Any>(
+                "lastMessageText" to preview,
+                "lastMessageType" to resolvedType.name,
+                "lastSenderId" to uid,
+                "typingUserIds" to FieldValue.arrayRemove(uid),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (uid == conversation.userAId) {
+                convoUpdates["unreadCountB"] = FieldValue.increment(1L)
+                convoUpdates["unreadCountA"] = 0L
+            } else if (uid == conversation.userBId) {
+                convoUpdates["unreadCountA"] = FieldValue.increment(1L)
+                convoUpdates["unreadCountB"] = 0L
+            }
+            convoRef.update(convoUpdates).await()
+
             val recipientId = conversation.participantIds.firstOrNull { it != uid }
             if (recipientId != null) {
                 createNotification(
                     recipientId = recipientId,
                     myProfile = myProfile,
                     type = NotificationType.MESSAGE,
-                    title = "${myProfile.displayName}: ${cleanText.take(50)}",
+                    title = "${myProfile.displayName}: ${preview.take(50)}",
                     targetId = conversation.id
                 )
             }
@@ -1046,6 +1272,67 @@ class SocialRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun markConversationRead(
+        conversation: Conversation,
+        messages: List<ChatMessage>
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.success(Unit)
+        val path = "conversations/${conversation.id}"
+        return try {
+            val myUnread = conversation.unreadCountFor(uid)
+            if (myUnread > 0) {
+                val field = if (uid == conversation.userAId) "unreadCountA" else "unreadCountB"
+                db.collection("conversations").document(conversation.id).update(
+                    mapOf(
+                        field to 0L,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            val unreadIncoming = messages.filter {
+                it.senderId != uid && it.parsedStatus() != MessageDeliveryStatus.READ && it.id.isNotBlank()
+            }
+            unreadIncoming.forEach { msg ->
+                runCatching {
+                    db.collection("conversations").document(conversation.id)
+                        .collection("messages").document(msg.id)
+                        .update("status", MessageDeliveryStatus.READ.name)
+                        .await()
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun setTyping(conversationId: String, isTyping: Boolean): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.success(Unit)
+        val path = "conversations/$conversationId"
+        return try {
+            val update = if (isTyping) {
+                FieldValue.arrayUnion(uid)
+            } else {
+                FieldValue.arrayRemove(uid)
+            }
+            db.collection("conversations").document(conversationId).update(
+                mapOf(
+                    "typingUserIds" to update,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
     }

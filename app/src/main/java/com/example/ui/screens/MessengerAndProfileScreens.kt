@@ -1,24 +1,21 @@
 package com.example.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -31,13 +28,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -46,17 +42,20 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.Logout
-import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.AlternateEmail
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.PersonSearch
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.VerifiedUser
@@ -68,17 +67,19 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -90,7 +91,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -101,7 +101,6 @@ import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.auth.signOut
-import com.example.data.model.Conversation
 import com.example.data.model.FriendshipStatus
 import com.example.data.model.Post
 import com.example.data.model.PublicProfile
@@ -113,332 +112,9 @@ import com.example.ui.viewmodel.SocialController
 import com.example.util.ImageUtils
 import com.example.util.SmartImage
 import com.example.util.UserAvatar
-import com.example.util.formatRelativeTime
 import kotlinx.coroutines.launch
 
-@Composable
-fun ConversationsScreen(
-    viewModel: SocialController,
-    onBack: () -> Unit,
-    onOpenChat: (String) -> Unit
-) {
-    val convosState by viewModel.conversations.collectAsStateWithLifecycle()
-    val peopleState by viewModel.discoverableProfiles.collectAsStateWithLifecycle()
-    val myUid = viewModel.currentUserId
-
-    val conversations = (convosState as? UiState.Success)?.data.orEmpty()
-    val people = (peopleState as? UiState.Success)?.data.orEmpty().filter { it.userId != myUid }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-    ) {
-        Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp)
-            ) {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                }
-                Text(
-                    text = "Chats",
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-        }
-
-        LazyColumn(
-            contentPadding = PaddingValues(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-            modifier = Modifier.fillMaxSize()
-        ) {
-            if (people.isNotEmpty()) {
-                item(key = "active_people") {
-                    val onlinePulse = rememberInfiniteTransition(label = "online_dot_pulse")
-                    val dotScale by onlinePulse.animateFloat(
-                        initialValue = 0.85f,
-                        targetValue = 1.2f,
-                        animationSpec = infiniteRepeatable(
-                            animation = tween(1000, easing = FastOutSlowInEasing),
-                            repeatMode = RepeatMode.Reverse
-                        ),
-                        label = "online_scale"
-                    )
-                    Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
-                            horizontalArrangement = Arrangement.spacedBy(14.dp)
-                        ) {
-                            items(people, key = { it.userId }) { p ->
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    modifier = Modifier
-                                        .width(64.dp)
-                                        .animateItem()
-                                        .clickable {
-                                            viewModel.openConversationWith(p) { convoId ->
-                                                onOpenChat(convoId)
-                                            }
-                                        }
-                                ) {
-                                    Box {
-                                        UserAvatar(
-                                            name = p.displayName,
-                                            avatarRef = p.avatarRef,
-                                            modifier = Modifier
-                                                .size(54.dp)
-                                                .clip(CircleShape)
-                                        )
-                                        Box(
-                                            modifier = Modifier
-                                                .size(14.dp)
-                                                .graphicsLayer {
-                                                    scaleX = dotScale
-                                                    scaleY = dotScale
-                                                }
-                                                .clip(CircleShape)
-                                                .background(OnlineGreen)
-                                                .border(2.dp, MaterialTheme.colorScheme.surface, CircleShape)
-                                                .align(Alignment.BottomEnd)
-                                        )
-                                    }
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Text(
-                                        text = p.displayName.substringBefore(" "),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (convosState is UiState.Loading) {
-                item {
-                    Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxWidth().padding(32.dp)) {
-                        CircularProgressIndicator(color = SocialBlue)
-                    }
-                }
-            } else if (conversations.isEmpty()) {
-                item {
-                    EmptySocialState(
-                        icon = Icons.AutoMirrored.Filled.Chat,
-                        title = "No messages yet",
-                        subtitle = "Tap anyone above or tap Message on a friend's profile or Marketplace listing to start a chat."
-                    )
-                }
-            } else {
-                items(conversations, key = { it.id }) { convo ->
-                    val otherIsB = convo.userAId == myUid
-                    val otherName = if (otherIsB) convo.userBName else convo.userAName
-                    val otherAvatar = if (otherIsB) convo.userBAvatarRef else convo.userAAvatarRef
-
-                    Surface(
-                        color = MaterialTheme.colorScheme.surface,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .animateItem()
-                            .clickable { onOpenChat(convo.id) }
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
-                        ) {
-                            UserAvatar(
-                                name = otherName,
-                                avatarRef = otherAvatar,
-                                modifier = Modifier
-                                    .size(54.dp)
-                                    .clip(CircleShape)
-                            )
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Row(
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text(
-                                        text = otherName,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Text(
-                                        text = formatRelativeTime(convo.updatedAt),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text(
-                                    text = convo.lastMessageText.ifBlank { "Say hello!" },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun ChatScreen(
-    conversationId: String,
-    viewModel: SocialController,
-    onBack: () -> Unit,
-    onProfileClick: (String) -> Unit
-) {
-    val convosState by viewModel.conversations.collectAsStateWithLifecycle()
-    val messages by viewModel.observeMessages(conversationId).collectAsStateWithLifecycle(initialValue = emptyList())
-    val convo = (convosState as? UiState.Success)?.data?.firstOrNull { it.id == conversationId }
-    val myUid = viewModel.currentUserId
-    var input by remember { mutableStateOf("") }
-    val listState = rememberLazyListState()
-
-    LaunchedEffect(messages.size) {
-        if (messages.isNotEmpty()) {
-            listState.animateScrollToItem(messages.lastIndex)
-        }
-    }
-
-    val otherIsB = convo?.userAId == myUid
-    val otherId = if (otherIsB) convo?.userBId else convo?.userAId
-    val otherName = if (otherIsB) convo?.userBName else convo?.userAName
-    val otherAvatar = if (otherIsB) convo?.userBAvatarRef else convo?.userAAvatarRef
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-    ) {
-        Surface(color = MaterialTheme.colorScheme.surface, shadowElevation = 2.dp, modifier = Modifier.fillMaxWidth()) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 8.dp)
-            ) {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                }
-                UserAvatar(
-                    name = otherName ?: "Chat",
-                    avatarRef = otherAvatar,
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .clickable { if (!otherId.isNullOrBlank()) onProfileClick(otherId) }
-                )
-                Spacer(modifier = Modifier.width(10.dp))
-                Column(modifier = Modifier.clickable { if (!otherId.isNullOrBlank()) onProfileClick(otherId) }) {
-                    Text(
-                        text = otherName ?: "Conversation",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "Active on CircleBook",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = OnlineGreen
-                    )
-                }
-            }
-        }
-
-        LazyColumn(
-            state = listState,
-            contentPadding = PaddingValues(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-        ) {
-            items(messages, key = { it.id }) { msg ->
-                val isMine = msg.senderId == myUid
-                Row(
-                    horizontalArrangement = if (isMine) Arrangement.End else Arrangement.Start,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .animateItem()
-                ) {
-                    Surface(
-                        color = if (isMine) SocialBlue else MaterialTheme.colorScheme.surface,
-                        shape = RoundedCornerShape(
-                            topStart = 18.dp,
-                            topEnd = 18.dp,
-                            bottomStart = if (isMine) 18.dp else 4.dp,
-                            bottomEnd = if (isMine) 4.dp else 18.dp
-                        ),
-                        modifier = Modifier.padding(
-                            start = if (isMine) 56.dp else 0.dp,
-                            end = if (isMine) 0.dp else 56.dp
-                        )
-                    ) {
-                        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp)) {
-                            Text(
-                                text = msg.text,
-                                color = if (isMine) Color.White else MaterialTheme.colorScheme.onSurface,
-                                style = MaterialTheme.typography.bodyMedium
-                            )
-                            Text(
-                                text = formatRelativeTime(msg.createdAt),
-                                color = if (isMine) Color.White.copy(alpha = 0.75f) else MaterialTheme.colorScheme.onSurfaceVariant,
-                                style = MaterialTheme.typography.labelSmall
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        Surface(color = MaterialTheme.colorScheme.surface, shadowElevation = 4.dp, modifier = Modifier.fillMaxWidth()) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp)
-            ) {
-                OutlinedTextField(
-                    value = input,
-                    onValueChange = { input = it },
-                    placeholder = { Text("Message...") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(24.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("chat_message_input")
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                IconButton(
-                    onClick = {
-                        if (convo != null && input.isNotBlank()) {
-                            viewModel.sendMessage(convo, input)
-                            input = ""
-                        }
-                    },
-                    modifier = Modifier.testTag("send_chat_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.Send,
-                        contentDescription = "Send",
-                        tint = SocialBlue
-                    )
-                }
-            }
-        }
-    }
-}
-
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ProfileScreen(
     targetUserId: String,
@@ -447,8 +123,11 @@ fun ProfileScreen(
     onBack: () -> Unit,
     onOpenComments: (Post) -> Unit,
     onGroupClick: (String) -> Unit,
-    onMessageUser: (PublicProfile) -> Unit
+    onMessageUser: (PublicProfile) -> Unit,
+    onSearchProfiles: () -> Unit = {},
+    onShowMessage: (String) -> Unit = {}
 ) {
+    val context = LocalContext.current
     val isMe = targetUserId == viewModel.currentUserId
     val profile by viewModel.observeProfile(targetUserId).collectAsStateWithLifecycle(initialValue = null)
     val userPosts by viewModel.observeUserPosts(targetUserId).collectAsStateWithLifecycle(initialValue = emptyList())
@@ -459,6 +138,10 @@ fun ProfileScreen(
     val savedIds = (savedState as? UiState.Success)?.data?.map { it.postId }?.toSet().orEmpty()
     val existingFriendship = friendships.firstOrNull { targetUserId in it.participants && it.requesterId != it.recipientId }
     var showEditDialog by remember { mutableStateOf(false) }
+    var showProfileMenuSheet by remember { mutableStateOf(false) }
+
+    val resolvedUsername = profile?.effectiveUsername()?.ifBlank { targetUserId } ?: targetUserId
+    val profileLink = "https://ufera.app/u/$resolvedUsername"
 
     LazyColumn(
         contentPadding = PaddingValues(bottom = 24.dp),
@@ -470,13 +153,18 @@ fun ProfileScreen(
         item(key = "profile_header") {
             Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
                 Column {
-                    Box(modifier = Modifier.fillMaxWidth().height(210.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(232.dp)
+                    ) {
                         SmartImage(
                             imageRef = profile?.coverRef?.ifBlank { "drawable:img_default_cover" } ?: "drawable:img_default_cover",
-                            contentDescription = "Cover banner",
+                            contentDescription = "Cover photo banner",
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(168.dp),
+                                .height(180.dp)
+                                .testTag("profile_cover_banner"),
                             contentScale = ContentScale.Crop
                         )
                         if (showBack) {
@@ -491,29 +179,39 @@ fun ProfileScreen(
                             }
                         }
                         UserAvatar(
-                            name = profile?.displayName ?: "User",
+                            name = profile?.displayName ?: "UFERA Member",
                             avatarRef = profile?.avatarRef,
                             modifier = Modifier
                                 .padding(start = 16.dp)
-                                .size(104.dp)
+                                .size(112.dp)
                                 .clip(CircleShape)
                                 .border(4.dp, MaterialTheme.colorScheme.surface, CircleShape)
                                 .align(Alignment.BottomStart)
+                                .testTag("profile_avatar")
                         )
                     }
 
                     Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
                         Text(
-                            text = profile?.displayName ?: "CircleBook Member",
+                            text = profile?.displayName ?: "UFERA Member",
                             style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.ExtraBold
+                            fontWeight = FontWeight.ExtraBold,
+                            modifier = Modifier.testTag("profile_display_name")
+                        )
+                        Text(
+                            text = "@$resolvedUsername",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = SocialBlue,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.testTag("profile_username")
                         )
                         if (!profile?.bio.isNullOrBlank()) {
-                            Spacer(modifier = Modifier.height(4.dp))
+                            Spacer(modifier = Modifier.height(6.dp))
                             Text(
                                 text = profile?.bio ?: "",
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.testTag("profile_bio")
                             )
                         }
                         Spacer(modifier = Modifier.height(6.dp))
@@ -522,27 +220,37 @@ fun ProfileScreen(
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Spacer(modifier = Modifier.height(12.dp))
+                        Spacer(modifier = Modifier.height(14.dp))
 
-                        if (isMe) {
-                            Button(
-                                onClick = { showEditDialog = true },
-                                colors = ButtonDefaults.buttonColors(containerColor = SocialBlue),
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.fillMaxWidth().testTag("edit_profile_button")
-                            ) {
-                                Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("Edit Profile")
-                            }
-                        } else if (profile != null) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            if (isMe) {
+                                Button(
+                                    onClick = { showEditDialog = true },
+                                    colors = ButtonDefaults.buttonColors(containerColor = SocialBlue),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("edit_profile_button")
+                                ) {
+                                    Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Edit Profile", fontWeight = FontWeight.Bold)
+                                }
+                            } else if (profile != null) {
                                 when {
                                     existingFriendship == null -> {
                                         Button(
                                             onClick = { viewModel.sendFriendRequest(profile!!) },
                                             colors = ButtonDefaults.buttonColors(containerColor = SocialBlue),
-                                            modifier = Modifier.weight(1f)
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(48.dp)
                                         ) {
                                             Icon(Icons.Default.PersonAdd, contentDescription = null, modifier = Modifier.size(16.dp))
                                             Spacer(modifier = Modifier.width(6.dp))
@@ -552,7 +260,10 @@ fun ProfileScreen(
                                     existingFriendship.parsedStatus() == FriendshipStatus.PENDING -> {
                                         OutlinedButton(
                                             onClick = { viewModel.removeFriendship(existingFriendship) },
-                                            modifier = Modifier.weight(1f)
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(48.dp)
                                         ) {
                                             Text(if (existingFriendship.recipientId == viewModel.currentUserId) "Decline" else "Requested")
                                         }
@@ -560,7 +271,10 @@ fun ProfileScreen(
                                     else -> {
                                         OutlinedButton(
                                             onClick = { viewModel.removeFriendship(existingFriendship) },
-                                            modifier = Modifier.weight(1f)
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(48.dp)
                                         ) {
                                             Text("Friends ✓")
                                         }
@@ -569,12 +283,32 @@ fun ProfileScreen(
                                 Button(
                                     onClick = { onMessageUser(profile!!) },
                                     colors = ButtonDefaults.buttonColors(containerColor = SocialBlue),
-                                    modifier = Modifier.weight(1f)
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
                                 ) {
                                     Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text("Message")
                                 }
+                            } else {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+
+                            OutlinedButton(
+                                onClick = { showProfileMenuSheet = true },
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                contentPadding = PaddingValues(0.dp),
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("profile_more_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.MoreHoriz,
+                                    contentDescription = "More profile options"
+                                )
                             }
                         }
 
@@ -620,15 +354,164 @@ fun ProfileScreen(
         }
     }
 
+    if (showProfileMenuSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showProfileMenuSheet = false },
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surface
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 12.dp)
+                ) {
+                    UserAvatar(
+                        name = profile?.displayName ?: "UFERA",
+                        avatarRef = profile?.avatarRef,
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = profile?.displayName ?: "Profile Settings",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = profileLink,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                HorizontalDivider()
+                Spacer(modifier = Modifier.height(6.dp))
+
+                ProfileSheetActionRow(
+                    icon = Icons.Default.ContentCopy,
+                    title = "Copy Profile Link",
+                    subtitle = profileLink,
+                    tag = "copy_profile_link_option",
+                    onClick = {
+                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        clipboard.setPrimaryClip(ClipData.newPlainText("UFERA Profile Link", profileLink))
+                        showProfileMenuSheet = false
+                        onShowMessage("Profile link copied to clipboard")
+                        Toast.makeText(context, "Profile link copied", Toast.LENGTH_SHORT).show()
+                    }
+                )
+
+                if (isMe) {
+                    ProfileSheetActionRow(
+                        icon = Icons.Default.Edit,
+                        title = "Edit Profile",
+                        subtitle = "Update name, @username, bio, photo, and cover",
+                        tag = "sheet_edit_profile_option",
+                        onClick = {
+                            showProfileMenuSheet = false
+                            showEditDialog = true
+                        }
+                    )
+                } else if (profile != null) {
+                    ProfileSheetActionRow(
+                        icon = Icons.AutoMirrored.Filled.Chat,
+                        title = "Message ${profile?.displayName}",
+                        subtitle = "Start a direct conversation",
+                        tag = "sheet_message_user_option",
+                        onClick = {
+                            showProfileMenuSheet = false
+                            onMessageUser(profile!!)
+                        }
+                    )
+                }
+
+                ProfileSheetActionRow(
+                    icon = Icons.Default.PersonSearch,
+                    title = "Search Profiles",
+                    subtitle = "Find friends by name or @username",
+                    tag = "sheet_search_profiles_option",
+                    onClick = {
+                        showProfileMenuSheet = false
+                        onSearchProfiles()
+                    }
+                )
+
+                Spacer(modifier = Modifier.height(12.dp))
+            }
+        }
+    }
+
     if (showEditDialog && profile != null) {
         EditProfileDialog(
             profile = profile!!,
             onDismiss = { showEditDialog = false },
-            onSave = { name, bio, work, city, rel, av, cov ->
-                viewModel.updateProfile(name, bio, work, city, rel, av, cov)
+            onSave = { name, uname, bio, work, city, rel, av, cov ->
+                viewModel.updateProfile(name, bio, work, city, rel, av, cov, uname)
                 showEditDialog = false
             }
         )
+    }
+}
+
+@Composable
+private fun ProfileSheetActionRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    tag: String,
+    onClick: () -> Unit
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 12.dp)
+            .testTag(tag)
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            modifier = Modifier.size(40.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = title,
+                    tint = SocialBlue,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 
@@ -645,11 +528,12 @@ private fun AboutRow(icon: ImageVector, text: String) {
 private fun EditProfileDialog(
     profile: PublicProfile,
     onDismiss: () -> Unit,
-    onSave: (String, String, String, String, String, String?, String?) -> Unit
+    onSave: (String, String, String, String, String, String, String?, String?) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var name by remember { mutableStateOf(profile.displayName) }
+    var username by remember { mutableStateOf(profile.effectiveUsername()) }
     var bio by remember { mutableStateOf(profile.bio) }
     var work by remember { mutableStateOf(profile.workplace) }
     var city by remember { mutableStateOf(profile.city) }
@@ -673,6 +557,13 @@ private fun EditProfileDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState())
             ) {
                 OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Display Name") }, singleLine = true)
+                OutlinedTextField(
+                    value = username,
+                    onValueChange = { username = it },
+                    label = { Text("Username") },
+                    leadingIcon = { Icon(Icons.Default.AlternateEmail, contentDescription = null) },
+                    singleLine = true
+                )
                 OutlinedTextField(value = bio, onValueChange = { bio = it }, label = { Text("Bio") }, minLines = 2)
                 OutlinedTextField(value = work, onValueChange = { work = it }, label = { Text("Workplace") }, singleLine = true)
                 OutlinedTextField(value = city, onValueChange = { city = it }, label = { Text("Current City") }, singleLine = true)
@@ -695,7 +586,7 @@ private fun EditProfileDialog(
         },
         confirmButton = {
             Button(
-                onClick = { onSave(name, bio, work, city, relationship, newAvatar, newCover) },
+                onClick = { onSave(name, username, bio, work, city, relationship, newAvatar, newCover) },
                 enabled = name.isNotBlank(),
                 colors = ButtonDefaults.buttonColors(containerColor = SocialBlue)
             ) {
@@ -714,11 +605,13 @@ fun MenuHubScreen(
     isDarkTheme: Boolean,
     onToggleDarkTheme: (Boolean) -> Unit,
     onOpenProfile: () -> Unit,
+    onOpenProfileSearch: () -> Unit = {},
     onOpenFriends: () -> Unit,
     onOpenGroups: () -> Unit,
     onOpenMarketplace: () -> Unit,
     onOpenReels: () -> Unit,
     onOpenChats: () -> Unit,
+    unreadMessagesCount: Int = 0,
     onExitDemo: () -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -776,12 +669,12 @@ fun MenuHubScreen(
                     Spacer(modifier = Modifier.width(12.dp))
                     Column {
                         Text(
-                            text = myProfile?.displayName ?: "CircleBook Profile",
+                            text = myProfile?.displayName ?: "UFERA Profile",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "View your profile & timeline",
+                            text = if (myProfile != null) "@${myProfile.effectiveUsername()} • View profile" else "View your profile & timeline",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -797,15 +690,24 @@ fun MenuHubScreen(
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                     MenuTile(Icons.Default.People, "Friends", SocialBlue, Modifier.weight(1f), onOpenFriends)
+                    MenuTile(Icons.Default.PersonSearch, "Search Profiles", Color(0xFF1877F2), Modifier.weight(1f), onOpenProfileSearch)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                     MenuTile(Icons.Default.Group, "Groups", Color(0xFF1877F2), Modifier.weight(1f), onOpenGroups)
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                     MenuTile(Icons.Default.Storefront, "Marketplace", OnlineGreen, Modifier.weight(1f), onOpenMarketplace)
-                    MenuTile(Icons.Default.Movie, "Reels", Color(0xFFF3425F), Modifier.weight(1f), onOpenReels)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                    MenuTile(Icons.AutoMirrored.Filled.Chat, "Messenger", Color(0xFF00B2FF), Modifier.weight(1f), onOpenChats)
+                    MenuTile(Icons.Default.Movie, "Reels", Color(0xFFF3425F), Modifier.weight(1f), onOpenReels)
+                    val messengerLabel = if (unreadMessagesCount > 0) {
+                        "Messenger ($unreadMessagesCount)"
+                    } else {
+                        "Messenger"
+                    }
+                    MenuTile(Icons.AutoMirrored.Filled.Chat, messengerLabel, Color(0xFF00B2FF), Modifier.weight(1f), onOpenChats)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                     MenuTile(Icons.Default.Bookmark, "Saved ($savedCount)", Color(0xFF8E2DE2), Modifier.weight(1f), onOpenProfile)
+                    Spacer(modifier = Modifier.weight(1f))
                 }
             }
         }
@@ -920,7 +822,7 @@ fun MenuHubScreen(
         if (showLogoutConfirm) {
             AlertDialog(
                 onDismissRequest = { showLogoutConfirm = false },
-                title = { Text("Log out of CircleBook?", fontWeight = FontWeight.Bold) },
+                title = { Text("Log out of UFERA?", fontWeight = FontWeight.Bold) },
                 text = { Text("You can sign back in with one tap using your Google account.") },
                 confirmButton = {
                     Button(

@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "CircleBook"
+rootProject.name = "UFERA"
 
 include(":app")

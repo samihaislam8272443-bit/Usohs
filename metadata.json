@@ -1,5 +1,5 @@
 {
-  "name": "CircleBook",
+  "name": "UFERA",
   "description": "A full-featured social networking app with news feed, stories, friends, groups, marketplace, watch reels, real-time messaging, notifications, and profiles.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]

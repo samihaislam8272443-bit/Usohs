@@ -76,6 +76,7 @@ import com.example.util.formatRelativeTime
 fun FriendsScreen(
     viewModel: SocialController,
     onProfileClick: (String) -> Unit,
+    onOpenProfileSearch: () -> Unit = {},
     onMessageClick: (PublicProfile) -> Unit
 ) {
     val profilesState by viewModel.discoverableProfiles.collectAsStateWithLifecycle()
@@ -93,9 +94,12 @@ fun FriendsScreen(
         it.parsedStatus() == FriendshipStatus.ACCEPTED
     }
     val connectedUids = friendships.flatMap { it.participants }.toSet() + myUid
+    val normalizedQuery = search.trim().removePrefix("@")
     val suggestions = profiles.filter {
         it.userId !in connectedUids &&
-            (search.isBlank() || it.displayName.contains(search, ignoreCase = true))
+            (normalizedQuery.isBlank() ||
+                it.displayName.contains(normalizedQuery, ignoreCase = true) ||
+                it.effectiveUsername().contains(normalizedQuery, ignoreCase = true))
     }
 
     LazyColumn(
@@ -108,16 +112,30 @@ fun FriendsScreen(
         item(key = "friends_header") {
             Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(14.dp)) {
-                    Text(
-                        text = "Friends",
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Row(
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Friends",
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        TextButton(
+                            onClick = onOpenProfileSearch,
+                            modifier = Modifier.testTag("friends_open_profile_search")
+                        ) {
+                            Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Find Profiles", fontWeight = FontWeight.SemiBold)
+                        }
+                    }
                     Spacer(modifier = Modifier.height(10.dp))
                     OutlinedTextField(
                         value = search,
                         onValueChange = { search = it },
-                        placeholder = { Text("Search people on CircleBook...") },
+                        placeholder = { Text("Search people on UFERA...") },
                         leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                         singleLine = true,
                         shape = RoundedCornerShape(24.dp),

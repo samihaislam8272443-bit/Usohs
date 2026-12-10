@@ -1,6 +1,7 @@
 package com.example.ui.viewmodel
 
 import com.example.data.model.ChatMessage
+import com.example.data.model.ChatMessageType
 import com.example.data.model.Conversation
 import com.example.data.model.Friendship
 import com.example.data.model.GroupMember
@@ -50,7 +51,8 @@ interface SocialController {
         city: String,
         relationship: String,
         avatarRef: String?,
-        coverRef: String?
+        coverRef: String?,
+        username: String = ""
     )
 
     fun createPost(
@@ -106,7 +108,15 @@ interface SocialController {
         onReady: (String) -> Unit
     )
 
-    fun sendMessage(conversation: Conversation, text: String)
+    fun sendMessage(
+        conversation: Conversation,
+        text: String,
+        mediaRef: String? = null,
+        attachmentName: String? = null,
+        messageType: ChatMessageType = ChatMessageType.TEXT
+    )
+    fun markConversationRead(conversation: Conversation, messages: List<ChatMessage>)
+    fun setTyping(conversationId: String, isTyping: Boolean)
     fun markNotificationSeen(notificationId: String)
     fun markAllNotificationsSeen(items: List<NotificationItem>)
 }

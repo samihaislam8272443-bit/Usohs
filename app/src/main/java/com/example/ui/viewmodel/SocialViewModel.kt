@@ -4,6 +4,7 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.model.ChatMessage
+import com.example.data.model.ChatMessageType
 import com.example.data.model.Conversation
 import com.example.data.model.Friendship
 import com.example.data.model.GroupMember
@@ -26,14 +27,27 @@ import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+
+sealed interface ProfileGateState {
+    data object Checking : ProfileGateState
+    data class NeedsSetup(
+        val phoneNumber: String,
+        val isSubmitting: Boolean = false,
+        val errorMessage: String? = null
+    ) : ProfileGateState
+    data object Ready : ProfileGateState
+    data class Error(val message: String) : ProfileGateState
+}
 
 class SocialViewModel(
     private val repo: SocialRepository,
@@ -92,12 +106,45 @@ class SocialViewModel(
     override val savedPosts: StateFlow<UiState<List<SavedPost>>> =
         repo.observeSavedPosts(currentUserId).toUiState("saved posts")
 
+    private val _profileGate = MutableStateFlow<ProfileGateState>(ProfileGateState.Checking)
+    val profileGate: StateFlow<ProfileGateState> = _profileGate.asStateFlow()
+
     fun bootstrapUser(user: FirebaseUser) {
+        if (_profileGate.value is ProfileGateState.Ready) return
+        _profileGate.value = ProfileGateState.Checking
         viewModelScope.launch {
-            repo.ensureUserProfileExists(user).onFailure { err ->
-                Log.w(TAG, "Profile bootstrap failed", err)
-                _events.tryEmit(err.localizedMessage ?: "Signed in, syncing your profile...")
-            }
+            repo.syncUserSessionAndNeedsProfileSetup(user)
+                .onSuccess { needsSetup ->
+                    _profileGate.value = if (needsSetup) {
+                        ProfileGateState.NeedsSetup(phoneNumber = user.phoneNumber.orEmpty())
+                    } else {
+                        ProfileGateState.Ready
+                    }
+                }
+                .onFailure { err ->
+                    Log.w(TAG, "Profile bootstrap failed", err)
+                    _profileGate.value = ProfileGateState.Error(
+                        err.localizedMessage ?: "Couldn't load your UFERA profile."
+                    )
+                }
+        }
+    }
+
+    fun submitProfileSetup(name: String, username: String, bio: String) {
+        val currentGate = _profileGate.value as? ProfileGateState.NeedsSetup ?: return
+        _profileGate.value = currentGate.copy(isSubmitting = true, errorMessage = null)
+        viewModelScope.launch {
+            repo.completeProfileSetup(name, username, bio)
+                .onSuccess {
+                    _profileGate.value = ProfileGateState.Ready
+                    _events.tryEmit("Welcome to UFERA!")
+                }
+                .onFailure { err ->
+                    _profileGate.value = currentGate.copy(
+                        isSubmitting = false,
+                        errorMessage = err.localizedMessage ?: "Failed to save profile. Please try again."
+                    )
+                }
         }
     }
 
@@ -142,11 +189,12 @@ class SocialViewModel(
         city: String,
         relationship: String,
         avatarRef: String?,
-        coverRef: String?
+        coverRef: String?,
+        username: String
     ) {
         viewModelScope.launch {
             runAction("Profile updated") {
-                repo.updatePublicProfile(displayName, bio, workplace, city, relationship, avatarRef, coverRef)
+                repo.updatePublicProfile(displayName, bio, workplace, city, relationship, avatarRef, coverRef, username)
             }
         }
     }
@@ -324,9 +372,36 @@ class SocialViewModel(
         }
     }
 
-    override fun sendMessage(conversation: Conversation, text: String) {
+    override fun sendMessage(
+        conversation: Conversation,
+        text: String,
+        mediaRef: String?,
+        attachmentName: String?,
+        messageType: ChatMessageType
+    ) {
         viewModelScope.launch {
-            runAction { repo.sendMessage(conversation, text, currentProfileOrFallback()) }
+            runAction {
+                repo.sendMessage(
+                    conversation = conversation,
+                    text = text,
+                    myProfile = currentProfileOrFallback(),
+                    mediaRef = mediaRef,
+                    attachmentName = attachmentName,
+                    messageType = messageType
+                )
+            }
+        }
+    }
+
+    override fun markConversationRead(conversation: Conversation, messages: List<ChatMessage>) {
+        viewModelScope.launch {
+            repo.markConversationRead(conversation, messages)
+        }
+    }
+
+    override fun setTyping(conversationId: String, isTyping: Boolean) {
+        viewModelScope.launch {
+            repo.setTyping(conversationId, isTyping)
         }
     }
 

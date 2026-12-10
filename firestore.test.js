@@ -67,15 +67,36 @@ test("Private users PII isolation and Public profiles discovery parity", async (
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
   const ts = pastDate();
 
-  // Private user doc: owner succeeds, cross-user fails
+  // Private user doc: owner succeeds (including phoneNumber + profile setup), cross-user fails
   await assertSucceeds(
     aliceDb.collection("users").doc(ALICE_UID).set({
       userId: ALICE_UID,
+      uid: ALICE_UID,
+      phoneNumber: "+8801712345678",
       email: "alice@example.com",
+      name: "",
+      nameLowercase: "",
+      username: "",
+      bio: "",
       darkTheme: false,
       notificationsEnabled: true,
       createdAt: ts,
       updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      name: "Alice Rivera",
+      nameLowercase: "alice rivera",
+      username: "alice.rivera",
+      bio: "Building communities on UFERA",
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      uid: BOB_UID,
+      updatedAt: pastDate(1000),
     })
   );
   await assertFails(bobDb.collection("users").doc(ALICE_UID).get());
@@ -88,11 +109,24 @@ test("Private users PII isolation and Public profiles discovery parity", async (
     aliceDb.collection("public_profiles").doc(ALICE_UID).set({
       userId: ALICE_UID,
       displayName: "Alice Rivera",
+      username: "alice.rivera",
       bio: "Building communities",
       discoverable: true,
       friendsCount: 0,
       createdAt: ts,
       updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("public_profiles").doc(ALICE_UID).update({
+      username: "alice.r",
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("public_profiles").doc(ALICE_UID).update({
+      username: "a".repeat(41),
+      updatedAt: pastDate(1000),
     })
   );
   await assertSucceeds(bobDb.collection("public_profiles").where("discoverable", "==", true).get());
@@ -345,7 +379,11 @@ test("Conversations, Messages, Notifications, and Saved Posts isolation", async 
       userBId: BOB_UID,
       userBName: "Bob",
       lastMessageText: "Hey Bob!",
+      lastMessageType: "TEXT",
       lastSenderId: ALICE_UID,
+      unreadCountA: 0,
+      unreadCountB: 1,
+      typingUserIds: [],
       createdAt: ts,
       updatedAt: ts,
     })
@@ -356,8 +394,28 @@ test("Conversations, Messages, Notifications, and Saved Posts isolation", async 
       senderId: ALICE_UID,
       senderName: "Alice",
       text: "Hey Bob!",
+      messageType: "TEXT",
+      status: "SENT",
       participantIds: [ALICE_UID, BOB_UID],
       createdAt: ts,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("conversations").doc(convoId).collection("messages").doc("m1").update({
+      status: "READ",
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("conversations").doc(convoId).update({
+      unreadCountB: 0,
+      typingUserIds: [BOB_UID],
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertFails(
+    bobDb.collection("conversations").doc(convoId).collection("messages").doc("m1").update({
+      text: "Tampered text",
+      status: "READ",
     })
   );
   await assertFails(charlieDb.collection("conversations").doc(convoId).get());

@@ -2,11 +2,17 @@
   "entities": {
     "PrivateUser": {
       "title": "PrivateUser",
-      "description": "Private user account preferences and PII isolated from public profiles.",
+      "description": "Private user account profile, phone number, preferences, and PII isolated under users/{uid}.",
       "type": "object",
       "properties": {
         "userId": { "type": "string", "description": "Authenticated user UID." },
+        "uid": { "type": "string", "description": "Authenticated user UID." },
+        "phoneNumber": { "type": "string", "description": "Verified E.164 phone number." },
         "email": { "type": "string", "description": "Private user email." },
+        "name": { "type": "string", "description": "User full display name." },
+        "nameLowercase": { "type": "string", "description": "Lowercase display name for indexing." },
+        "username": { "type": "string", "description": "User handle." },
+        "bio": { "type": "string", "description": "Short user bio." },
         "darkTheme": { "type": "boolean", "description": "Dark mode preference." },
         "notificationsEnabled": { "type": "boolean", "description": "In-app notifications toggle." },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp." },
@@ -21,6 +27,7 @@
       "properties": {
         "userId": { "type": "string" },
         "displayName": { "type": "string" },
+        "username": { "type": "string" },
         "bio": { "type": "string" },
         "avatarRef": { "type": "string" },
         "coverRef": { "type": "string" },
@@ -192,7 +199,11 @@
         "userBName": { "type": "string" },
         "userBAvatarRef": { "type": "string" },
         "lastMessageText": { "type": "string" },
+        "lastMessageType": { "type": "string", "enum": ["TEXT", "IMAGE", "REACTION"] },
         "lastSenderId": { "type": "string" },
+        "unreadCountA": { "type": "integer" },
+        "unreadCountB": { "type": "integer" },
+        "typingUserIds": { "type": "array" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -207,6 +218,10 @@
         "senderId": { "type": "string" },
         "senderName": { "type": "string" },
         "text": { "type": "string" },
+        "mediaRef": { "type": "string" },
+        "attachmentName": { "type": "string" },
+        "messageType": { "type": "string", "enum": ["TEXT", "IMAGE", "REACTION"] },
+        "status": { "type": "string", "enum": ["SENT", "DELIVERED", "READ"] },
         "participantIds": { "type": "array" },
         "createdAt": { "type": "string", "format": "date-time" }
       },

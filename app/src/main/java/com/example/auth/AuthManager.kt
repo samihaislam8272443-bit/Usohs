@@ -485,7 +485,7 @@ fun AuthScreen(
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Text(
-                                    text = "c",
+                                    text = "u",
                                     color = Color.White,
                                     style = MaterialTheme.typography.headlineMedium,
                                     fontWeight = FontWeight.ExtraBold
@@ -494,7 +494,7 @@ fun AuthScreen(
                         }
                         Spacer(modifier = Modifier.width(12.dp))
                         Text(
-                            text = "CircleBook",
+                            text = "UFERA",
                             style = MaterialTheme.typography.displaySmall,
                             color = SocialBlue,
                             fontWeight = FontWeight.ExtraBold
@@ -559,14 +559,14 @@ fun AuthScreen(
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "Log in to CircleBook",
+                                text = "Log in to UFERA",
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Bold
                             )
                         }
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "One-tap Google sign-in for live cloud sync, or explore instantly in Demo Mode.",
+                            text = "Sign in with your mobile number (+880) or one-tap Google account.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center
@@ -596,7 +596,7 @@ fun AuthScreen(
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
-                                        text = "Checking saved Google session...",
+                                        text = "Checking saved session...",
                                         style = MaterialTheme.typography.labelMedium,
                                         color = SocialBlue,
                                         fontWeight = FontWeight.SemiBold
@@ -622,7 +622,7 @@ fun AuthScreen(
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
                                 ) {
                                     UserAvatar(
-                                        name = rememberedHint.displayName.ifBlank { "Google User" },
+                                        name = rememberedHint.displayName.ifBlank { "UFERA User" },
                                         avatarRef = rememberedHint.photoUrl,
                                         modifier = Modifier
                                             .size(38.dp)
@@ -704,6 +704,37 @@ fun AuthScreen(
                             }
                         }
 
+                        PhoneAuthSection(
+                            onBeforeStart = {
+                                autoSignInJob?.cancel()
+                                isCheckingSession = false
+                                errorMessage = null
+                            },
+                            onAuthSuccess = {
+                                errorMessage = null
+                                onAuthSuccess()
+                            },
+                            onError = { msg ->
+                                errorMessage = msg
+                            }
+                        )
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 12.dp)
+                        ) {
+                            HorizontalDivider(modifier = Modifier.weight(1f))
+                            Text(
+                                text = "  OR  ",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            HorizontalDivider(modifier = Modifier.weight(1f))
+                        }
+
                         val buttonLabel = if (rememberedHint.displayName.isNotBlank()) {
                             "Sign in as ${rememberedHint.displayName.substringBefore(" ")}"
                         } else {
@@ -726,21 +757,7 @@ fun AuthScreen(
                             }
                         )
 
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 12.dp)
-                        ) {
-                            HorizontalDivider(modifier = Modifier.weight(1f))
-                            Text(
-                                text = "  OR  ",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            HorizontalDivider(modifier = Modifier.weight(1f))
-                        }
+                        Spacer(modifier = Modifier.height(10.dp))
 
                         AnimatedVisibility(
                             visible = showDemoCustomizer,

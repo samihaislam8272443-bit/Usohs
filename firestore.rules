@@ -39,7 +39,13 @@ service cloud.firestore {
     // --- Validation Blueprints ---
     function isValidPrivateUser(data) {
       return data.userId is string && isValidId(data.userId) &&
+             (!('uid' in data) || (data.uid is string && isValidId(data.uid) && data.uid == data.userId)) &&
+             isOptString(data, 'phoneNumber', 32) &&
              isOptString(data, 'email', 160) &&
+             isOptString(data, 'name', 80) &&
+             isOptString(data, 'nameLowercase', 80) &&
+             isOptString(data, 'username', 40) &&
+             isOptString(data, 'bio', 300) &&
              data.darkTheme is bool &&
              data.notificationsEnabled is bool;
     }
@@ -47,6 +53,7 @@ service cloud.firestore {
     function isValidPublicProfile(data) {
       return data.userId is string && isValidId(data.userId) &&
              data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+             isOptString(data, 'username', 40) &&
              isOptString(data, 'bio', 300) &&
              isOptString(data, 'avatarRef', 65536) &&
              isOptString(data, 'coverRef', 65536) &&
@@ -161,15 +168,24 @@ service cloud.firestore {
              data.userAId in data.participantIds &&
              data.userBId in data.participantIds &&
              data.lastMessageText is string && data.lastMessageText.size() <= 500 &&
+             (!('lastMessageType' in data) || data.lastMessageType in ['TEXT', 'IMAGE', 'REACTION']) &&
              data.lastSenderId is string && isValidId(data.lastSenderId) &&
-             data.lastSenderId in data.participantIds;
+             data.lastSenderId in data.participantIds &&
+             (!('unreadCountA' in data) || (data.unreadCountA is int && data.unreadCountA >= 0 && data.unreadCountA <= 100000)) &&
+             (!('unreadCountB' in data) || (data.unreadCountB is int && data.unreadCountB >= 0 && data.unreadCountB <= 100000)) &&
+             (!('typingUserIds' in data) || (data.typingUserIds is list && data.typingUserIds.size() <= 2));
     }
 
     function isValidChatMessage(data) {
       return data.conversationId is string && isValidId(data.conversationId) &&
              data.senderId is string && isValidId(data.senderId) &&
              data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 80 &&
-             data.text is string && data.text.size() >= 1 && data.text.size() <= 1000 &&
+             data.text is string && data.text.size() <= 1000 &&
+             isOptString(data, 'mediaRef', 65536) &&
+             isOptString(data, 'attachmentName', 120) &&
+             (!('messageType' in data) || data.messageType in ['TEXT', 'IMAGE', 'REACTION']) &&
+             (!('status' in data) || data.status in ['SENT', 'DELIVERED', 'READ']) &&
+             (data.text.size() >= 1 || ('mediaRef' in data && data.mediaRef is string && data.mediaRef.size() >= 1)) &&
              isParticipantList(data.participantIds) &&
              data.senderId in data.participantIds;
     }
@@ -201,7 +217,7 @@ service cloud.firestore {
                        request.auth.uid == userId &&
                        incoming().userId == request.auth.uid &&
                        incoming().keys().hasAll(['userId', 'darkTheme', 'notificationsEnabled', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'email', 'darkTheme', 'notificationsEnabled', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'uid', 'phoneNumber', 'email', 'name', 'nameLowercase', 'username', 'bio', 'darkTheme', 'notificationsEnabled', 'createdAt', 'updatedAt']) &&
                        incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
                        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
                        isValidPrivateUser(incoming());
@@ -213,7 +229,7 @@ service cloud.firestore {
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
                        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['email', 'darkTheme', 'notificationsEnabled', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['uid', 'phoneNumber', 'email', 'name', 'nameLowercase', 'username', 'bio', 'darkTheme', 'notificationsEnabled', 'updatedAt']);
 
       allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
 
@@ -285,7 +301,7 @@ service cloud.firestore {
                        incoming().userId == request.auth.uid &&
                        incoming().friendsCount == 0 &&
                        incoming().keys().hasAll(['userId', 'displayName', 'discoverable', 'friendsCount', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'displayName', 'bio', 'avatarRef', 'coverRef', 'workplace', 'city', 'relationship', 'friendsCount', 'discoverable', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'username', 'bio', 'avatarRef', 'coverRef', 'workplace', 'city', 'relationship', 'friendsCount', 'discoverable', 'createdAt', 'updatedAt']) &&
                        incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
                        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
                        isValidPublicProfile(incoming());
@@ -298,7 +314,7 @@ service cloud.firestore {
                        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
                        (
                          (request.auth.uid == userId &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'bio', 'avatarRef', 'coverRef', 'workplace', 'city', 'relationship', 'friendsCount', 'discoverable', 'updatedAt'])) ||
+                          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'username', 'bio', 'avatarRef', 'coverRef', 'workplace', 'city', 'relationship', 'friendsCount', 'discoverable', 'updatedAt'])) ||
                          (incoming().diff(existing()).affectedKeys().hasOnly(['friendsCount', 'updatedAt']))
                        );
 
@@ -558,7 +574,7 @@ service cloud.firestore {
                        request.auth.uid in incoming().participantIds &&
                        incoming().lastSenderId == request.auth.uid &&
                        incoming().keys().hasAll(['participantIds', 'userAId', 'userAName', 'userBId', 'userBName', 'lastMessageText', 'lastSenderId', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['participantIds', 'userAId', 'userAName', 'userAAvatarRef', 'userBId', 'userBName', 'userBAvatarRef', 'lastMessageText', 'lastSenderId', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['participantIds', 'userAId', 'userAName', 'userAAvatarRef', 'userBId', 'userBName', 'userBAvatarRef', 'lastMessageText', 'lastMessageType', 'lastSenderId', 'unreadCountA', 'unreadCountB', 'typingUserIds', 'createdAt', 'updatedAt']) &&
                        incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
                        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
                        isValidConversation(incoming());
@@ -571,9 +587,14 @@ service cloud.firestore {
                        incoming().userAId == existing().userAId &&
                        incoming().userBId == existing().userBId &&
                        incoming().createdAt == existing().createdAt &&
-                       incoming().lastSenderId == request.auth.uid &&
                        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['lastMessageText', 'lastSenderId', 'updatedAt']);
+                       (
+                         (incoming().lastSenderId == request.auth.uid &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['lastMessageText', 'lastMessageType', 'lastSenderId', 'unreadCountA', 'unreadCountB', 'typingUserIds', 'updatedAt'])) ||
+                         (incoming().lastSenderId == existing().lastSenderId &&
+                          incoming().lastMessageText == existing().lastMessageText &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['unreadCountA', 'unreadCountB', 'typingUserIds', 'updatedAt']))
+                       );
 
       allow delete: if isSignedIn() && isValidId(conversationId) && request.auth.uid in existing().participantIds;
 
@@ -587,13 +608,26 @@ service cloud.firestore {
                          incoming().senderId == request.auth.uid &&
                          incoming().conversationId == conversationId &&
                          incoming().keys().hasAll(['conversationId', 'senderId', 'senderName', 'text', 'participantIds', 'createdAt']) &&
-                         incoming().keys().hasOnly(['conversationId', 'senderId', 'senderName', 'text', 'participantIds', 'createdAt']) &&
+                         incoming().keys().hasOnly(['conversationId', 'senderId', 'senderName', 'text', 'mediaRef', 'attachmentName', 'messageType', 'status', 'participantIds', 'createdAt']) &&
                          incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
                          isValidChatMessage(incoming()) &&
                          exists(/databases/$(database)/documents/conversations/$(conversationId)) &&
                          request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participantIds;
 
-        allow update: if false;
+        allow update: if isSignedIn() &&
+                         isValidId(conversationId) &&
+                         isValidId(messageId) &&
+                         request.auth.uid in existing().participantIds &&
+                         existing().senderId != request.auth.uid &&
+                         isValidChatMessage(incoming()) &&
+                         incoming().conversationId == existing().conversationId &&
+                         incoming().senderId == existing().senderId &&
+                         incoming().senderName == existing().senderName &&
+                         incoming().text == existing().text &&
+                         incoming().participantIds == existing().participantIds &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['status']) &&
+                         incoming().status in ['DELIVERED', 'READ'];
         allow delete: if isSignedIn() && isValidId(conversationId) && isValidId(messageId) && existing().senderId == request.auth.uid;
       }
     }

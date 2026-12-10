@@ -79,7 +79,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
@@ -121,9 +123,12 @@ import com.example.ui.screens.MarketplaceScreen
 import com.example.ui.screens.MenuHubScreen
 import com.example.ui.screens.NotificationsScreen
 import com.example.ui.screens.ProfileScreen
+import com.example.ui.screens.ProfileSearchScreen
+import com.example.ui.screens.ProfileSetupScreen
 import com.example.ui.screens.ReelsScreen
 import com.example.ui.theme.SocialBlue
 import com.example.ui.viewmodel.DemoSocialViewModel
+import com.example.ui.viewmodel.ProfileGateState
 import com.example.ui.viewmodel.SocialController
 import com.example.ui.viewmodel.SocialViewModel
 import com.google.firebase.Firebase
@@ -141,6 +146,7 @@ private object Routes {
     const val NOTIFICATIONS = "notifications"
     const val MENU = "menu"
     const val CHATS = "chats"
+    const val PROFILE_SEARCH = "profile_search"
     const val CHAT_DETAIL = "chat/{conversationId}"
     const val PROFILE_DETAIL = "profile/{userId}"
     const val GROUP_DETAIL = "group/{groupId}"
@@ -187,9 +193,10 @@ fun AppNavigation(
             isDemoMode = false
             authPrefs.saveSignedInAccount(
                 displayName = signedInUser.displayName.orEmpty().ifBlank {
-                    signedInUser.email?.substringBefore("@").orEmpty()
+                    signedInUser.email?.substringBefore("@")
+                        ?: signedInUser.phoneNumber.orEmpty()
                 },
-                email = signedInUser.email.orEmpty(),
+                email = signedInUser.email.orEmpty().ifBlank { signedInUser.phoneNumber.orEmpty() },
                 photoUrl = signedInUser.photoUrl?.toString().orEmpty()
             )
         }
@@ -226,12 +233,99 @@ fun AppNavigation(
                             }
                         }
                     )
-                    CircleBookMainShell(
-                        viewModel = vm,
-                        bootstrapUser = user,
-                        isDarkTheme = isDarkTheme,
-                        onToggleDarkTheme = onToggleDarkTheme
-                    )
+                    val credentialManager = remember(context) { androidx.credentials.CredentialManager.create(context) }
+                    val gateScope = rememberCoroutineScope()
+                    LaunchedEffect(user.uid) {
+                        vm.bootstrapUser(user)
+                    }
+                    val profileGate by vm.profileGate.collectAsStateWithLifecycle()
+
+                    AnimatedContent(
+                        targetState = profileGate,
+                        transitionSpec = { fadeIn(tween(260)) togetherWith fadeOut(tween(200)) },
+                        label = "profile_gate_transition"
+                    ) { gate ->
+                        when (gate) {
+                            ProfileGateState.Checking -> {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(MaterialTheme.colorScheme.background)
+                                ) {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                                        modifier = Modifier.padding(24.dp)
+                                    ) {
+                                        androidx.compose.material3.CircularProgressIndicator(color = SocialBlue)
+                                        Text(
+                                            text = "Setting up your UFERA workspace...",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+                            }
+                            is ProfileGateState.NeedsSetup -> {
+                                ProfileSetupScreen(
+                                    phoneNumber = gate.phoneNumber,
+                                    isSubmitting = gate.isSubmitting,
+                                    errorMessage = gate.errorMessage,
+                                    onSubmit = { name, username, bio ->
+                                        vm.submitProfileSetup(name, username, bio)
+                                    },
+                                    onSignOut = {
+                                        com.example.auth.signOut(credentialManager, gateScope)
+                                    }
+                                )
+                            }
+                            is ProfileGateState.Error -> {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(MaterialTheme.colorScheme.background)
+                                        .padding(24.dp)
+                                ) {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Text(
+                                            text = "Couldn't verify your profile",
+                                            style = MaterialTheme.typography.titleLarge,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = gate.message,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        androidx.compose.material3.Button(
+                                            onClick = { vm.bootstrapUser(user) }
+                                        ) {
+                                            Text("Retry")
+                                        }
+                                        TextButton(
+                                            onClick = {
+                                                com.example.auth.signOut(credentialManager, gateScope)
+                                            }
+                                        ) {
+                                            Text("Sign Out")
+                                        }
+                                    }
+                                }
+                            }
+                            ProfileGateState.Ready -> {
+                                CircleBookMainShell(
+                                    viewModel = vm,
+                                    isDarkTheme = isDarkTheme,
+                                    onToggleDarkTheme = onToggleDarkTheme
+                                )
+                            }
+                        }
+                    }
                 }
             }
             state == "demo" -> {
@@ -242,7 +336,6 @@ fun AppNavigation(
                     }
                     CircleBookMainShell(
                         viewModel = demoVm,
-                        bootstrapUser = null,
                         isDarkTheme = isDarkTheme,
                         onToggleDarkTheme = onToggleDarkTheme,
                         onExitDemo = { isDemoMode = false }
@@ -265,24 +358,18 @@ fun AppNavigation(
 @Composable
 private fun CircleBookMainShell(
     viewModel: SocialController,
-    bootstrapUser: FirebaseUser?,
     isDarkTheme: Boolean,
     onToggleDarkTheme: (Boolean) -> Unit,
     onExitDemo: () -> Unit = {}
 ) {
     val currentUserId = viewModel.currentUserId
 
-    LaunchedEffect(bootstrapUser?.uid) {
-        if (bootstrapUser != null) {
-            (viewModel as? SocialViewModel)?.bootstrapUser(bootstrapUser)
-        }
-    }
-
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route ?: Routes.FEED
 
     val snackbarHostState = remember { SnackbarHostState() }
+    val shellScope = rememberCoroutineScope()
     LaunchedEffect(viewModel) {
         viewModel.events.collect { msg ->
             snackbarHostState.showSnackbar(msg)
@@ -291,9 +378,13 @@ private fun CircleBookMainShell(
 
     val notificationsState by viewModel.notifications.collectAsStateWithLifecycle()
     val friendshipsState by viewModel.friendships.collectAsStateWithLifecycle()
+    val conversationsState by viewModel.conversations.collectAsStateWithLifecycle()
     val unreadNotifications = (notificationsState as? UiState.Success)?.data?.count { !it.seen } ?: 0
     val pendingFriendReqs = (friendshipsState as? UiState.Success)?.data?.count {
         it.parsedStatus() == FriendshipStatus.PENDING && it.recipientId == currentUserId
+    } ?: 0
+    val unreadMessages = (conversationsState as? UiState.Success)?.data?.sumOf {
+        it.unreadCountFor(currentUserId)
     } ?: 0
 
     var searchVisible by remember { mutableStateOf(false) }
@@ -365,10 +456,12 @@ private fun CircleBookMainShell(
                             CircleBookTopBar(
                                 onCreateClick = { composerConfig = Triple(false, false, false) },
                                 onSearchClick = {
-                                    if (currentRoute != Routes.FEED) navigateTopTab(Routes.FEED)
-                                    searchVisible = !searchVisible
+                                    navController.navigate(Routes.PROFILE_SEARCH) {
+                                        launchSingleTop = true
+                                    }
                                 },
-                                onMessengerClick = { navController.navigate(Routes.CHATS) }
+                                onMessengerClick = { navController.navigate(Routes.CHATS) },
+                                unreadMessagesCount = unreadMessages
                             )
                         }
                         AnimatedVisibility(
@@ -462,6 +555,11 @@ private fun CircleBookMainShell(
                         FriendsScreen(
                             viewModel = viewModel,
                             onProfileClick = { uid -> navController.navigate("profile/$uid") },
+                            onOpenProfileSearch = {
+                                navController.navigate(Routes.PROFILE_SEARCH) {
+                                    launchSingleTop = true
+                                }
+                            },
                             onMessageClick = { profile ->
                                 viewModel.openConversationWith(profile) { cid ->
                                     navController.navigate("chat/$cid")
@@ -519,12 +617,25 @@ private fun CircleBookMainShell(
                             isDarkTheme = isDarkTheme,
                             onToggleDarkTheme = onToggleDarkTheme,
                             onOpenProfile = { navController.navigate("profile/$currentUserId") },
+                            onOpenProfileSearch = {
+                                navController.navigate(Routes.PROFILE_SEARCH) {
+                                    launchSingleTop = true
+                                }
+                            },
                             onOpenFriends = { navigateTopTab(Routes.FRIENDS) },
                             onOpenGroups = { navController.navigate(Routes.GROUPS) },
                             onOpenMarketplace = { navigateTopTab(Routes.MARKETPLACE) },
                             onOpenReels = { navigateTopTab(Routes.REELS) },
                             onOpenChats = { navController.navigate(Routes.CHATS) },
+                            unreadMessagesCount = unreadMessages,
                             onExitDemo = onExitDemo
+                        )
+                    }
+                    composable(Routes.PROFILE_SEARCH) {
+                        ProfileSearchScreen(
+                            viewModel = viewModel,
+                            onBack = { navController.popBackStack() },
+                            onProfileClick = { uid -> navController.navigate("profile/$uid") }
                         )
                     }
                     composable(Routes.CHATS) {
@@ -562,6 +673,14 @@ private fun CircleBookMainShell(
                                 viewModel.openConversationWith(targetProfile) { cid ->
                                     navController.navigate("chat/$cid")
                                 }
+                            },
+                            onSearchProfiles = {
+                                navController.navigate(Routes.PROFILE_SEARCH) {
+                                    launchSingleTop = true
+                                }
+                            },
+                            onShowMessage = { msg ->
+                                shellScope.launch { snackbarHostState.showSnackbar(msg) }
                             }
                         )
                     }
@@ -688,7 +807,8 @@ private fun DemoModeBanner(onExitDemo: () -> Unit) {
 private fun CircleBookTopBar(
     onCreateClick: () -> Unit,
     onSearchClick: () -> Unit,
-    onMessengerClick: () -> Unit
+    onMessengerClick: () -> Unit,
+    unreadMessagesCount: Int = 0
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surface,
@@ -704,7 +824,7 @@ private fun CircleBookTopBar(
                 .padding(horizontal = 14.dp, vertical = 8.dp)
         ) {
             Text(
-                text = "CircleBook",
+                text = "UFERA",
                 style = MaterialTheme.typography.headlineMedium,
                 color = SocialBlue,
                 fontWeight = FontWeight.ExtraBold
@@ -726,6 +846,7 @@ private fun CircleBookTopBar(
                     icon = Icons.AutoMirrored.Filled.Chat,
                     description = "Messenger",
                     tag = "top_messenger_button",
+                    badgeCount = unreadMessagesCount,
                     onClick = onMessengerClick
                 )
             }
@@ -738,23 +859,40 @@ private fun TopCircleAction(
     icon: ImageVector,
     description: String,
     tag: String,
+    badgeCount: Int = 0,
     onClick: () -> Unit
 ) {
-    Surface(
-        shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-        modifier = Modifier
-            .size(40.dp)
-            .testTag(tag)
-    ) {
-        IconButton(onClick = onClick) {
-            Icon(
-                imageVector = icon,
-                contentDescription = description,
-                tint = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.size(21.dp)
-            )
+    val actionSurface: @Composable () -> Unit = {
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+            modifier = Modifier
+                .size(40.dp)
+                .testTag(tag)
+        ) {
+            IconButton(onClick = onClick) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = description,
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(21.dp)
+                )
+            }
         }
+    }
+
+    if (badgeCount > 0) {
+        BadgedBox(
+            badge = {
+                Badge(containerColor = MaterialTheme.colorScheme.error) {
+                    Text(if (badgeCount > 9) "9+" else "$badgeCount")
+                }
+            }
+        ) {
+            actionSurface()
+        }
+    } else {
+        actionSurface()
     }
 }
 

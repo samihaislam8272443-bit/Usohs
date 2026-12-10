@@ -1,13 +1,16 @@
 package com.example.ui.viewmodel
 
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 import com.example.data.model.ChatMessage
+import com.example.data.model.ChatMessageType
 import com.example.data.model.Conversation
 import com.example.data.model.Friendship
 import com.example.data.model.FriendshipStatus
 import com.example.data.model.GroupMember
 import com.example.data.model.ListingStatus
 import com.example.data.model.MarketplaceListing
+import com.example.data.model.MessageDeliveryStatus
 import com.example.data.model.NotificationItem
 import com.example.data.model.NotificationType
 import com.example.data.model.Post
@@ -22,6 +25,7 @@ import com.example.data.model.SocialGroup
 import com.example.data.model.Story
 import com.example.data.model.UiState
 import com.google.firebase.Timestamp
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -29,6 +33,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import java.util.Date
 import java.util.UUID
 
@@ -46,7 +51,8 @@ class DemoSocialViewModel : ViewModel(), SocialController {
     private val demoMe = PublicProfile(
         userId = currentUserId,
         displayName = "Alex Morgan",
-        bio = "Photographer, weekend hiker & Android builder exploring CircleBook.",
+        username = "alex.morgan",
+        bio = "Photographer, weekend hiker & Android builder exploring UFERA.",
         avatarRef = "",
         coverRef = "drawable:img_default_cover",
         workplace = "Studio North",
@@ -61,6 +67,7 @@ class DemoSocialViewModel : ViewModel(), SocialController {
     private val maya = PublicProfile(
         userId = "demo_maya",
         displayName = "Maya Chen",
+        username = "maya.chen",
         bio = "Coffee enthusiast & street photographer",
         coverRef = "drawable:img_feed_showcase",
         workplace = "Roast & Craft",
@@ -74,6 +81,7 @@ class DemoSocialViewModel : ViewModel(), SocialController {
     private val liam = PublicProfile(
         userId = "demo_liam",
         displayName = "Liam Brooks",
+        username = "liam.brooks",
         bio = "Cycling routes & vintage cameras",
         coverRef = "drawable:img_market_showcase",
         workplace = "Cascade Cycles",
@@ -87,6 +95,7 @@ class DemoSocialViewModel : ViewModel(), SocialController {
     private val sofia = PublicProfile(
         userId = "demo_sofia",
         displayName = "Sofia Alvarez",
+        username = "sofia.alvarez",
         bio = "Trail runner, designer & community host",
         coverRef = "drawable:img_default_cover",
         workplace = "Summit Design",
@@ -100,6 +109,7 @@ class DemoSocialViewModel : ViewModel(), SocialController {
     private val noah = PublicProfile(
         userId = "demo_noah",
         displayName = "Noah Patel",
+        username = "noah.patel",
         bio = "Indie developer & espresso tinkerer",
         coverRef = "drawable:img_feed_showcase",
         workplace = "Pixel Lab",
@@ -380,10 +390,13 @@ class DemoSocialViewModel : ViewModel(), SocialController {
                     userAName = demoMe.displayName,
                     userBId = maya.userId,
                     userBName = maya.displayName,
-                    lastMessageText = "Are we still on for the coffee & photo walk?",
+                    lastMessageText = "Just snapped this coffee window light — bringing my lens too!",
+                    lastMessageType = ChatMessageType.IMAGE.name,
                     lastSenderId = maya.userId,
+                    unreadCountA = 2L,
+                    unreadCountB = 0L,
                     createdAt = minsAgo(60),
-                    updatedAt = minsAgo(6)
+                    updatedAt = minsAgo(3)
                 ),
                 Conversation(
                     id = "demo_convo_2",
@@ -393,9 +406,27 @@ class DemoSocialViewModel : ViewModel(), SocialController {
                     userBId = liam.userId,
                     userBName = liam.displayName,
                     lastMessageText = "Just posted the commuter bike on Marketplace!",
+                    lastMessageType = ChatMessageType.TEXT.name,
                     lastSenderId = liam.userId,
+                    unreadCountA = 0L,
+                    unreadCountB = 0L,
                     createdAt = minsAgo(240),
                     updatedAt = minsAgo(48)
+                ),
+                Conversation(
+                    id = "demo_convo_3",
+                    participantIds = listOf(currentUserId, sofia.userId),
+                    userAId = currentUserId,
+                    userAName = demoMe.displayName,
+                    userBId = sofia.userId,
+                    userBName = sofia.displayName,
+                    lastMessageText = "Trailhead meetup is at 6:30 AM sharp on Saturday!",
+                    lastMessageType = ChatMessageType.TEXT.name,
+                    lastSenderId = sofia.userId,
+                    unreadCountA = 1L,
+                    unreadCountB = 0L,
+                    createdAt = minsAgo(380),
+                    updatedAt = minsAgo(19)
                 )
             )
         )
@@ -405,11 +436,80 @@ class DemoSocialViewModel : ViewModel(), SocialController {
     private val _messagesByConvo = MutableStateFlow(
         mapOf(
             "demo_convo_1" to listOf(
-                ChatMessage("dm1", "demo_convo_1", currentUserId, demoMe.displayName, "Hey Maya! Love your morning latte shot.", listOf(currentUserId, maya.userId), minsAgo(15)),
-                ChatMessage("dm2", "demo_convo_1", maya.userId, maya.displayName, "Thanks Alex! Are we still on for the coffee & photo walk?", listOf(currentUserId, maya.userId), minsAgo(6))
+                ChatMessage(
+                    id = "dm1",
+                    conversationId = "demo_convo_1",
+                    senderId = currentUserId,
+                    senderName = demoMe.displayName,
+                    text = "Hey Maya! Love your morning latte shot.",
+                    messageType = ChatMessageType.TEXT.name,
+                    status = MessageDeliveryStatus.READ.name,
+                    participantIds = listOf(currentUserId, maya.userId),
+                    createdAt = minsAgo(15)
+                ),
+                ChatMessage(
+                    id = "dm2",
+                    conversationId = "demo_convo_1",
+                    senderId = maya.userId,
+                    senderName = maya.displayName,
+                    text = "Thanks Alex! Are we still on for the coffee & photo walk?",
+                    messageType = ChatMessageType.TEXT.name,
+                    status = MessageDeliveryStatus.SENT.name,
+                    participantIds = listOf(currentUserId, maya.userId),
+                    createdAt = minsAgo(6)
+                ),
+                ChatMessage(
+                    id = "dm2_photo",
+                    conversationId = "demo_convo_1",
+                    senderId = maya.userId,
+                    senderName = maya.displayName,
+                    text = "Just snapped this coffee window light — bringing my lens too!",
+                    mediaRef = "drawable:img_feed_showcase",
+                    attachmentName = "morning_cafe_shot.jpg",
+                    messageType = ChatMessageType.IMAGE.name,
+                    status = MessageDeliveryStatus.SENT.name,
+                    participantIds = listOf(currentUserId, maya.userId),
+                    createdAt = minsAgo(3)
+                )
             ),
             "demo_convo_2" to listOf(
-                ChatMessage("dm3", "demo_convo_2", liam.userId, liam.displayName, "Just posted the commuter bike on Marketplace!", listOf(currentUserId, liam.userId), minsAgo(48))
+                ChatMessage(
+                    id = "dm3",
+                    conversationId = "demo_convo_2",
+                    senderId = liam.userId,
+                    senderName = liam.displayName,
+                    text = "Just posted the commuter bike on Marketplace!",
+                    mediaRef = "drawable:img_market_showcase",
+                    attachmentName = "commuter_bike.jpg",
+                    messageType = ChatMessageType.IMAGE.name,
+                    status = MessageDeliveryStatus.READ.name,
+                    participantIds = listOf(currentUserId, liam.userId),
+                    createdAt = minsAgo(48)
+                ),
+                ChatMessage(
+                    id = "dm4",
+                    conversationId = "demo_convo_2",
+                    senderId = currentUserId,
+                    senderName = demoMe.displayName,
+                    text = "Looks clean! Let me know if it's still free this weekend.",
+                    messageType = ChatMessageType.TEXT.name,
+                    status = MessageDeliveryStatus.READ.name,
+                    participantIds = listOf(currentUserId, liam.userId),
+                    createdAt = minsAgo(32)
+                )
+            ),
+            "demo_convo_3" to listOf(
+                ChatMessage(
+                    id = "dm5",
+                    conversationId = "demo_convo_3",
+                    senderId = sofia.userId,
+                    senderName = sofia.displayName,
+                    text = "Trailhead meetup is at 6:30 AM sharp on Saturday!",
+                    messageType = ChatMessageType.TEXT.name,
+                    status = MessageDeliveryStatus.SENT.name,
+                    participantIds = listOf(currentUserId, sofia.userId),
+                    createdAt = minsAgo(19)
+                )
             )
         )
     )
@@ -510,7 +610,8 @@ class DemoSocialViewModel : ViewModel(), SocialController {
     fun applyDemoUserName(name: String) {
         val clean = name.trim().take(80)
         if (clean.isBlank() || clean == currentMe().displayName) return
-        val updated = currentMe().copy(displayName = clean)
+        val slug = clean.lowercase().replace(Regex("[^a-z0-9]+"), ".").trim('.').ifBlank { "ufera.user" }
+        val updated = currentMe().copy(displayName = clean, username = slug)
         _myProfile.value = UiState.Success(updated)
         val all = (_discoverableProfiles.value as? UiState.Success)?.data.orEmpty()
             .map { if (it.userId == currentUserId) updated else it }
@@ -549,16 +650,24 @@ class DemoSocialViewModel : ViewModel(), SocialController {
         city: String,
         relationship: String,
         avatarRef: String?,
-        coverRef: String?
+        coverRef: String?,
+        username: String
     ) {
-        val updated = currentMe().copy(
-            displayName = displayName.trim().ifBlank { "Alex Morgan" },
+        val current = currentMe()
+        val cleanName = displayName.trim().ifBlank { "Alex Morgan" }
+        val cleanUsername = username.trim().removePrefix("@").lowercase()
+            .replace(Regex("[^a-z0-9._]"), "")
+            .take(40)
+            .ifBlank { current.effectiveUsername() }
+        val updated = current.copy(
+            displayName = cleanName,
+            username = cleanUsername,
             bio = bio.trim(),
             workplace = workplace.trim(),
             city = city.trim(),
             relationship = relationship.trim(),
-            avatarRef = avatarRef ?: currentMe().avatarRef,
-            coverRef = coverRef ?: currentMe().coverRef,
+            avatarRef = avatarRef ?: current.avatarRef,
+            coverRef = coverRef ?: current.coverRef,
             updatedAt = Timestamp.now()
         )
         _myProfile.value = UiState.Success(updated)
@@ -864,10 +973,15 @@ class DemoSocialViewModel : ViewModel(), SocialController {
             participantIds = listOf(currentUserId, otherProfile.userId),
             userAId = currentUserId,
             userAName = me.displayName,
+            userAAvatarRef = me.avatarRef,
             userBId = otherProfile.userId,
             userBName = otherProfile.displayName,
+            userBAvatarRef = otherProfile.avatarRef,
             lastMessageText = initialMessage.trim(),
+            lastMessageType = ChatMessageType.TEXT.name,
             lastSenderId = currentUserId,
+            unreadCountA = 0L,
+            unreadCountB = if (initialMessage.isNotBlank()) 1L else 0L,
             createdAt = Timestamp.now(),
             updatedAt = Timestamp.now()
         )
@@ -880,6 +994,8 @@ class DemoSocialViewModel : ViewModel(), SocialController {
                 senderId = currentUserId,
                 senderName = me.displayName,
                 text = initialMessage.trim(),
+                messageType = ChatMessageType.TEXT.name,
+                status = MessageDeliveryStatus.SENT.name,
                 participantIds = newConvo.participantIds,
                 createdAt = Timestamp.now()
             )
@@ -888,25 +1004,144 @@ class DemoSocialViewModel : ViewModel(), SocialController {
         onReady(cid)
     }
 
-    override fun sendMessage(conversation: Conversation, text: String) {
+    override fun sendMessage(
+        conversation: Conversation,
+        text: String,
+        mediaRef: String?,
+        attachmentName: String?,
+        messageType: ChatMessageType
+    ) {
         val clean = text.trim()
-        if (clean.isEmpty()) return
+        val cleanMedia = mediaRef?.takeIf { it.isNotBlank() }
+        if (clean.isEmpty() && cleanMedia == null) return
+        val resolvedType = if (cleanMedia != null && messageType == ChatMessageType.TEXT) {
+            ChatMessageType.IMAGE
+        } else messageType
         val me = currentMe()
+        val msgId = "dm_${UUID.randomUUID().toString().take(8)}"
         val msg = ChatMessage(
-            id = "dm_${UUID.randomUUID().toString().take(8)}",
+            id = msgId,
             conversationId = conversation.id,
             senderId = currentUserId,
             senderName = me.displayName,
             text = clean,
+            mediaRef = cleanMedia,
+            attachmentName = attachmentName,
+            messageType = resolvedType.name,
+            status = MessageDeliveryStatus.SENT.name,
             participantIds = conversation.participantIds,
             createdAt = Timestamp.now()
         )
         val existingMsgs = _messagesByConvo.value[conversation.id].orEmpty()
         _messagesByConvo.value = _messagesByConvo.value + (conversation.id to (existingMsgs + msg))
+
+        val preview = clean.ifBlank { "📷 Sent a photo" }
+        val otherUid = conversation.otherUserId(currentUserId)
+        val otherName = conversation.otherUserName(currentUserId)
         val convos = (_conversations.value as? UiState.Success)?.data.orEmpty().map {
-            if (it.id == conversation.id) it.copy(lastMessageText = clean, lastSenderId = currentUserId, updatedAt = Timestamp.now()) else it
-        }
+            if (it.id == conversation.id) {
+                it.copy(
+                    lastMessageText = preview,
+                    lastMessageType = resolvedType.name,
+                    lastSenderId = currentUserId,
+                    unreadCountA = 0L,
+                    typingUserIds = it.typingUserIds - currentUserId,
+                    updatedAt = Timestamp.now()
+                )
+            } else it
+        }.sortedByDescending { it.updatedAt ?: it.createdAt }
         _conversations.value = UiState.Success(convos)
+
+        viewModelScope.launch {
+            delay(350)
+            updateDemoMessageStatus(conversation.id, msgId, MessageDeliveryStatus.DELIVERED)
+            delay(300)
+            setDemoRemoteTyping(conversation.id, otherUid, true)
+            updateDemoMessageStatus(conversation.id, msgId, MessageDeliveryStatus.READ)
+            delay(950)
+            setDemoRemoteTyping(conversation.id, otherUid, false)
+            val replyText = when {
+                resolvedType == ChatMessageType.REACTION -> "🙌 Back at you!"
+                cleanMedia != null -> "Awesome photo! Thanks for sharing 📸"
+                clean.contains("?", ignoreCase = true) -> "Sounds good! Let's do it on UFERA."
+                else -> "Got it — see you soon! ✨"
+            }
+            val reply = ChatMessage(
+                id = "dm_reply_${UUID.randomUUID().toString().take(8)}",
+                conversationId = conversation.id,
+                senderId = otherUid,
+                senderName = otherName,
+                text = replyText,
+                messageType = ChatMessageType.TEXT.name,
+                status = MessageDeliveryStatus.SENT.name,
+                participantIds = conversation.participantIds,
+                createdAt = Timestamp.now()
+            )
+            val latest = _messagesByConvo.value[conversation.id].orEmpty()
+            _messagesByConvo.value = _messagesByConvo.value + (conversation.id to (latest + reply))
+            val updatedList = (_conversations.value as? UiState.Success)?.data.orEmpty().map {
+                if (it.id == conversation.id) {
+                    it.copy(
+                        lastMessageText = replyText,
+                        lastMessageType = ChatMessageType.TEXT.name,
+                        lastSenderId = otherUid,
+                        unreadCountA = if (it.userAId == currentUserId) it.unreadCountA + 1L else it.unreadCountA,
+                        unreadCountB = if (it.userBId == currentUserId) it.unreadCountB + 1L else it.unreadCountB,
+                        updatedAt = Timestamp.now()
+                    )
+                } else it
+            }.sortedByDescending { it.updatedAt ?: it.createdAt }
+            _conversations.value = UiState.Success(updatedList)
+        }
+    }
+
+    private fun updateDemoMessageStatus(
+        conversationId: String,
+        messageId: String,
+        status: MessageDeliveryStatus
+    ) {
+        val current = _messagesByConvo.value[conversationId].orEmpty()
+        _messagesByConvo.value = _messagesByConvo.value + (
+            conversationId to current.map {
+                if (it.id == messageId) it.copy(status = status.name) else it
+            }
+        )
+    }
+
+    private fun setDemoRemoteTyping(conversationId: String, userId: String, typing: Boolean) {
+        val list = (_conversations.value as? UiState.Success)?.data.orEmpty().map { convo ->
+            if (convo.id == conversationId) {
+                val updatedTyping = if (typing) {
+                    (convo.typingUserIds + userId).distinct()
+                } else {
+                    convo.typingUserIds - userId
+                }
+                convo.copy(typingUserIds = updatedTyping)
+            } else convo
+        }
+        _conversations.value = UiState.Success(list)
+    }
+
+    override fun markConversationRead(conversation: Conversation, messages: List<ChatMessage>) {
+        val list = (_conversations.value as? UiState.Success)?.data.orEmpty().map {
+            if (it.id == conversation.id) {
+                if (it.userAId == currentUserId) it.copy(unreadCountA = 0L)
+                else it.copy(unreadCountB = 0L)
+            } else it
+        }
+        _conversations.value = UiState.Success(list)
+
+        val currentMsgs = _messagesByConvo.value[conversation.id].orEmpty()
+        val updatedMsgs = currentMsgs.map { msg ->
+            if (msg.senderId != currentUserId && msg.parsedStatus() != MessageDeliveryStatus.READ) {
+                msg.copy(status = MessageDeliveryStatus.READ.name)
+            } else msg
+        }
+        _messagesByConvo.value = _messagesByConvo.value + (conversation.id to updatedMsgs)
+    }
+
+    override fun setTyping(conversationId: String, isTyping: Boolean) {
+        setDemoRemoteTyping(conversationId, currentUserId, isTyping)
     }
 
     override fun markNotificationSeen(notificationId: String) {
